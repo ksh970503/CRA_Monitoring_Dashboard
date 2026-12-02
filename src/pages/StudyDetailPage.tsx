@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useData } from '../context/DataContext';
-import { ContactRole } from '../types';
+import { ContactRole, STUDY_PHASES, StudyStatus } from '../types';
 import {
   ArrowLeft,
   Building,
@@ -10,7 +10,10 @@ import {
   Plus,
   UserPlus,
   Users,
-  Trash2
+  Trash2,
+  Pencil,
+  Check,
+  X
 } from 'lucide-react';
 
 export const StudyDetailPage: React.FC = () => {
@@ -21,6 +24,7 @@ export const StudyDetailPage: React.FC = () => {
     milestones,
     contacts,
     updateStudy,
+    deleteStudy,
     toggleMilestone,
     addMilestone,
     deleteMilestone,
@@ -29,6 +33,10 @@ export const StudyDetailPage: React.FC = () => {
   } = useData();
 
   const study = studies.find((s) => s.id === id);
+
+  // Study Name Edit State
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [editedName, setEditedName] = useState('');
 
   // New Milestone State
   const [newMilestoneTitle, setNewMilestoneTitle] = useState('');
@@ -93,20 +101,91 @@ export const StudyDetailPage: React.FC = () => {
 
   const ROLES: ContactRole[] = ['CRA', 'DM', 'Safety', 'PV', '통계', '의뢰자', '기타'];
 
+  const handleSaveName = async () => {
+    const trimmed = editedName.trim();
+    if (trimmed && trimmed !== study.name) {
+      await updateStudy(study.id, { name: trimmed });
+    }
+    setIsEditingName(false);
+  };
+
+  const handleDeleteStudy = async () => {
+    if (!window.confirm(`"${study.name}" 과제를 삭제하시겠습니까?\n연결된 마일스톤과 담당자 정보도 함께 삭제됩니다.`)) return;
+    await deleteStudy(study.id);
+    navigate('/studies', { replace: true });
+  };
+
+  const phaseOptions: string[] = STUDY_PHASES.includes(study.phase as (typeof STUDY_PHASES)[number]) || !study.phase
+    ? [...STUDY_PHASES]
+    : [study.phase, ...STUDY_PHASES];
+
   return (
-    <div className="space-y-8">
-      {/* Top Bar with Back Button */}
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => navigate('/studies')}
-          className="p-2.5 bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 rounded-2xl transition"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <div>
-          <span className="text-xs text-blue-400 font-semibold tracking-wider uppercase">{study.phase}</span>
-          <h1 className="text-xl sm:text-2xl font-black text-white">{study.name}</h1>
+    <div className="space-y-8 pb-20 md:pb-6">
+      {/* Top Bar with Back Button, Inline Title Edit & Delete */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            onClick={() => navigate('/studies')}
+            className="p-2.5 bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 rounded-2xl transition shrink-0"
+            title="과제 목록으로 돌아가기"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <span className="text-xs text-blue-400 font-semibold tracking-wider uppercase">{study.phase || 'Phase N/A'}</span>
+            {isEditingName ? (
+              <div className="flex items-center gap-2 mt-1">
+                <input
+                  type="text"
+                  value={editedName}
+                  onChange={(e) => setEditedName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSaveName();
+                    if (e.key === 'Escape') setIsEditingName(false);
+                  }}
+                  autoFocus
+                  className="bg-slate-800 border border-blue-500 rounded-xl px-3 py-1 text-base sm:text-xl font-bold text-white focus:outline-none w-full max-w-md"
+                />
+                <button
+                  onClick={handleSaveName}
+                  className="p-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition"
+                  title="이름 저장"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setIsEditingName(false)}
+                  className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition"
+                  title="취소"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-black text-white truncate">{study.name}</h1>
+                <button
+                  onClick={() => {
+                    setEditedName(study.name);
+                    setIsEditingName(true);
+                  }}
+                  className="p-1.5 text-slate-500 hover:text-blue-400 hover:bg-slate-800 rounded-lg transition shrink-0"
+                  title="과제명 수정"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
         </div>
+
+        <button
+          onClick={handleDeleteStudy}
+          className="self-end sm:self-center px-3.5 py-2 bg-rose-950/50 hover:bg-rose-900/70 border border-rose-800/60 text-rose-300 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition shrink-0"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>과제 삭제</span>
+        </button>
       </div>
 
       {/* Overview & Site Counter Card */}
@@ -117,6 +196,7 @@ export const StudyDetailPage: React.FC = () => {
               <Building className="w-4 h-4 text-slate-500" />
               <span className="text-slate-400 text-xs font-semibold">Sponsor:</span>
               <input
+                key={`${study.id}-${study.sponsor ?? ''}`}
                 type="text"
                 defaultValue={study.sponsor || ''}
                 onBlur={e => {
@@ -134,7 +214,7 @@ export const StudyDetailPage: React.FC = () => {
                 onChange={e => updateStudy(study.id, { phase: e.target.value })}
                 className="bg-slate-800 border border-slate-700 text-white text-xs font-bold rounded-lg px-2.5 py-1 focus:outline-none focus:border-blue-500"
               >
-                {['Phase I', 'Phase II', 'Phase III', 'Phase IV', 'PMS', '기타'].map(p => (
+                {phaseOptions.map(p => (
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
@@ -145,7 +225,7 @@ export const StudyDetailPage: React.FC = () => {
             <span className="text-xs text-slate-400">상태:</span>
             <select
               value={study.status}
-              onChange={(e) => updateStudy(study.id, { status: e.target.value as any })}
+              onChange={(e) => updateStudy(study.id, { status: e.target.value as StudyStatus })}
               className="bg-slate-800 border border-slate-700 text-xs font-bold text-white rounded-xl px-3 py-1.5 focus:outline-none"
             >
               <option value="Active">Active</option>
@@ -170,21 +250,48 @@ export const StudyDetailPage: React.FC = () => {
             />
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
-            <span className="text-xs text-slate-400">Closed Site 수 조절:</span>
-            <button
-              onClick={() => updateStudy(study.id, { site_closed: Math.max(0, study.site_closed - 1) })}
-              className="w-7 h-7 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold"
-            >
-              -
-            </button>
-            <span className="text-xs font-mono font-bold text-white">{study.site_closed}</span>
-            <button
-              onClick={() => updateStudy(study.id, { site_closed: Math.min(study.site_total, study.site_closed + 1) })}
-              className="w-7 h-7 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold"
-            >
-              +
-            </button>
+          <div className="flex flex-wrap items-center gap-6 pt-2">
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-400">Closed Site:</span>
+              <button
+                type="button"
+                onClick={() => updateStudy(study.id, { site_closed: Math.max(0, study.site_closed - 1) })}
+                className="w-7 h-7 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold"
+                aria-label="Closed Site 감소"
+              >
+                -
+              </button>
+              <span className="text-xs font-mono font-bold text-white min-w-[20px] text-center">{study.site_closed}</span>
+              <button
+                type="button"
+                onClick={() => updateStudy(study.id, { site_closed: Math.min(study.site_total, study.site_closed + 1) })}
+                className="w-7 h-7 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold"
+                aria-label="Closed Site 증가"
+              >
+                +
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-400">전체 Site:</span>
+              <button
+                type="button"
+                onClick={() => updateStudy(study.id, { site_total: Math.max(0, study.site_total - 1) })}
+                className="w-7 h-7 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold"
+                aria-label="전체 Site 감소"
+              >
+                -
+              </button>
+              <span className="text-xs font-mono font-bold text-white min-w-[20px] text-center">{study.site_total}</span>
+              <button
+                type="button"
+                onClick={() => updateStudy(study.id, { site_total: study.site_total + 1 })}
+                className="w-7 h-7 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold"
+                aria-label="전체 Site 증가"
+              >
+                +
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -251,12 +358,16 @@ export const StudyDetailPage: React.FC = () => {
                   </button>
 
                   <div className="flex items-center gap-3">
+                    {m.done && m.done_date && (
+                      <span className="text-[11px] font-mono text-emerald-400/80">완료: {m.done_date}</span>
+                    )}
                     {m.due_date && (
                       <span className="text-[11px] font-mono text-slate-500">Due: {m.due_date}</span>
                     )}
                     <button
                       onClick={() => deleteMilestone(m.id)}
                       className="p-1 text-slate-600 hover:text-rose-400 transition"
+                      title="마일스톤 삭제"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -307,8 +418,13 @@ export const StudyDetailPage: React.FC = () => {
                   </div>
 
                   <button
-                    onClick={() => deleteContact(c.id)}
+                    onClick={() => {
+                      if (window.confirm(`담당자 "${c.name}" 정보를 삭제하시겠습니까?`)) {
+                        deleteContact(c.id);
+                      }
+                    }}
                     className="p-1.5 text-slate-600 hover:text-rose-400 transition"
+                    title="담당자 삭제"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

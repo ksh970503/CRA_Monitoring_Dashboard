@@ -130,7 +130,7 @@ export const WorkLogPage: React.FC = () => {
   }, [filteredLogs]);
 
   const totalMonthlyHours = useMemo(
-    () => filteredLogs.reduce((acc, curr) => acc + Number(curr.hours || 0), 0),
+    () => Number(filteredLogs.reduce((acc, curr) => acc + Number(curr.hours || 0), 0).toFixed(1)),
     [filteredLogs]
   );
 
@@ -148,7 +148,8 @@ export const WorkLogPage: React.FC = () => {
         </div>
         <button
           onClick={() => exportWorkLogsToExcel(filteredLogs, selectedMonth)}
-          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] shrink-0"
+          disabled={filteredLogs.length === 0}
+          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-sm rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] shrink-0"
         >
           <FileSpreadsheet className="w-4 h-4" />
           <span>엑셀 내보내기 ({selectedMonth})</span>
@@ -180,14 +181,14 @@ export const WorkLogPage: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
             <div>
               <label className="block text-xs font-semibold text-slate-400 mb-1">날짜</label>
               <input
                 type="date"
                 value={form.date}
                 onChange={e => setField('date', e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                className="w-full h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-blue-500"
                 required
               />
             </div>
@@ -196,7 +197,7 @@ export const WorkLogPage: React.FC = () => {
               <select
                 value={form.studyId}
                 onChange={e => setField('studyId', e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                className="w-full h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-blue-500 truncate"
               >
                 <option value="">공통 / 과제 지정 안 함</option>
                 {studies.map(s => (
@@ -213,7 +214,7 @@ export const WorkLogPage: React.FC = () => {
                 max="24"
                 value={form.hours}
                 onChange={e => setField('hours', Number(e.target.value))}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                className="w-full h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-blue-500"
                 required
               />
             </div>

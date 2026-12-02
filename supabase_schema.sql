@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.study_contacts (
   study_id   UUID REFERENCES public.studies(id) ON DELETE CASCADE,
   role       TEXT NOT NULL,  -- CRA / DM / Safety / PV / 통계 / 의뢰자 / 기타
   name       TEXT NOT NULL,
+  org        TEXT,
   email      TEXT,
   phone      TEXT
 );
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS public.study_milestones (
   study_id    UUID REFERENCES public.studies(id) ON DELETE CASCADE,
   title       TEXT NOT NULL,   -- COV / 재심사보고서 / IRB 종료 / TMF close / Study close 등
   done        BOOLEAN DEFAULT FALSE,
+  due_date    DATE,
   done_date   DATE,
   sort_order  INTEGER DEFAULT 0
 );
@@ -75,9 +77,12 @@ CREATE TABLE IF NOT EXISTS public.issues (
   title           TEXT NOT NULL,
   description     TEXT,
   category        TEXT,       -- Protocol deviation / Query / TMF / IRB / 기타
+  priority        TEXT DEFAULT 'Medium', -- High / Medium / Low
   owner           TEXT,
   due_date        DATE,
-  status          TEXT NOT NULL DEFAULT '진행',  -- 진행 / 예정 / 지연 / 완료
+  status          TEXT NOT NULL DEFAULT '진행중',  -- 진행중 / 보류 / 해결
+  is_waiting_item BOOLEAN DEFAULT FALSE,
+  waiting_target  TEXT,
   discovered_date DATE DEFAULT CURRENT_DATE,
   related_files   TEXT,       -- 파일/메일 링크
   last_updated    TIMESTAMPTZ DEFAULT now(),
@@ -107,14 +112,30 @@ ALTER TABLE public.trainings        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.issues           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.waiting_items    ENABLE ROW LEVEL SECURITY;
 
--- User isolated RLS Policies
-CREATE POLICY "Users can manage own studies"          ON public.studies          FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can manage own study_contacts"   ON public.study_contacts   FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can manage own study_milestones" ON public.study_milestones FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can manage own work_logs"        ON public.work_logs        FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can manage own trainings"        ON public.trainings        FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can manage own issues"           ON public.issues           FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Users can manage own waiting_items"    ON public.waiting_items    FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+-- User isolated RLS Policies (optimized with (select auth.uid()) and TO authenticated)
+CREATE POLICY "Users can manage own studies"          ON public.studies          FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own study_contacts"   ON public.study_contacts   FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own study_milestones" ON public.study_milestones FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own work_logs"        ON public.work_logs        FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own trainings"        ON public.trainings        FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own issues"           ON public.issues           FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own waiting_items"    ON public.waiting_items    FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+
+-- Covering indexes on foreign keys
+CREATE INDEX IF NOT EXISTS idx_studies_user_id           ON public.studies (user_id);
+CREATE INDEX IF NOT EXISTS idx_study_contacts_user_id    ON public.study_contacts (user_id);
+CREATE INDEX IF NOT EXISTS idx_study_contacts_study_id   ON public.study_contacts (study_id);
+CREATE INDEX IF NOT EXISTS idx_study_milestones_user_id  ON public.study_milestones (user_id);
+CREATE INDEX IF NOT EXISTS idx_study_milestones_study_id ON public.study_milestones (study_id);
+CREATE INDEX IF NOT EXISTS idx_work_logs_user_id         ON public.work_logs (user_id);
+CREATE INDEX IF NOT EXISTS idx_work_logs_study_id        ON public.work_logs (study_id);
+CREATE INDEX IF NOT EXISTS idx_trainings_user_id         ON public.trainings (user_id);
+CREATE INDEX IF NOT EXISTS idx_issues_user_id            ON public.issues (user_id);
+CREATE INDEX IF NOT EXISTS idx_issues_study_id           ON public.issues (study_id);
+CREATE INDEX IF NOT EXISTS idx_issues_source_log_id      ON public.issues (source_log_id);
+CREATE INDEX IF NOT EXISTS idx_waiting_items_user_id     ON public.waiting_items (user_id);
+CREATE INDEX IF NOT EXISTS idx_waiting_items_study_id    ON public.waiting_items (study_id);
+CREATE INDEX IF NOT EXISTS idx_waiting_items_issue_id    ON public.waiting_items (issue_id);
 
 -- Storage bucket setup for certificates
 INSERT INTO storage.buckets (id, name, public) 
@@ -128,3 +149,11 @@ CREATE POLICY "Authenticated users can upload certificates"
 CREATE POLICY "Anyone can view certificates"
   ON storage.objects FOR SELECT
   USING (bucket_id = 'certificates');
+
+-- Optional idempotent migration for existing deployments
+ALTER TABLE public.study_contacts   ADD COLUMN IF NOT EXISTS org TEXT;
+ALTER TABLE public.study_milestones ADD COLUMN IF NOT EXISTS due_date DATE;
+ALTER TABLE public.issues           ADD COLUMN IF NOT EXISTS priority TEXT DEFAULT 'Medium';
+ALTER TABLE public.issues           ADD COLUMN IF NOT EXISTS is_waiting_item BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.issues           ADD COLUMN IF NOT EXISTS waiting_target TEXT;
+ALTER TABLE public.issues           ALTER COLUMN status SET DEFAULT '진행중';

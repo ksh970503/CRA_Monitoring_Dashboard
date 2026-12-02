@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useData } from '../context/DataContext';
 import { Issue, IssueStatus, IssuePriority } from '../types';
 import {
@@ -12,20 +13,34 @@ import {
   Calendar,
   X,
   Trash2,
-  Flag
+  Flag,
+  ExternalLink
 } from 'lucide-react';
 import { format } from 'date-fns';
 
+type IssueTab = 'all' | 'waiting' | 'in_progress' | 'resolved';
+const VALID_TABS: IssueTab[] = ['all', 'waiting', 'in_progress', 'resolved'];
+
 const PRIORITY_CONFIG: Record<IssuePriority, { label: string; cls: string }> = {
-  High:   { label: '🔴 High',   cls: 'bg-red-950/60 text-red-300 border-red-800' },
-  Medium: { label: '🟡 Medium', cls: 'bg-amber-950/60 text-amber-300 border-amber-800' },
-  Low:    { label: '🟢 Low',    cls: 'bg-emerald-950/60 text-emerald-300 border-emerald-800' },
+  High:   { label: 'High',   cls: 'bg-red-950/60 text-red-300 border-red-800' },
+  Medium: { label: 'Medium', cls: 'bg-amber-950/60 text-amber-300 border-amber-800' },
+  Low:    { label: 'Low',    cls: 'bg-emerald-950/60 text-emerald-300 border-emerald-800' },
 };
 
 export const IssuesPage: React.FC = () => {
   const { issues, studies, addIssue, updateIssue, deleteIssue } = useData();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<'all' | 'waiting' | 'in_progress' | 'resolved'>('all');
+  const tabParam = searchParams.get('tab') as IssueTab | null;
+  const activeTab: IssueTab = tabParam && VALID_TABS.includes(tabParam) ? tabParam : 'all';
+
+  const setActiveTab = (tab: IssueTab) => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'all') next.delete('tab');
+    else next.set('tab', tab);
+    setSearchParams(next, { replace: true });
+  };
+
   const [selectedStudyFilter, setSelectedStudyFilter] = useState<string>('');
 
   // Modal State
@@ -41,6 +56,7 @@ export const IssuesPage: React.FC = () => {
   const [owner, setOwner] = useState('');
   const [dueDate, setDueDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [discoveredDate, setDiscoveredDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [relatedFiles, setRelatedFiles] = useState('');
   const [status, setStatus] = useState<IssueStatus>('진행중');
   const [isWaitingItem, setIsWaitingItem] = useState(false);
   const [waitingTarget, setWaitingTarget] = useState('');
@@ -55,8 +71,9 @@ export const IssuesPage: React.FC = () => {
     setOwner('');
     setDueDate(format(new Date(), 'yyyy-MM-dd'));
     setDiscoveredDate(format(new Date(), 'yyyy-MM-dd'));
+    setRelatedFiles('');
     setStatus('진행중');
-    setIsWaitingItem(false);
+    setIsWaitingItem(activeTab === 'waiting');
     setWaitingTarget('');
     setIsModalOpen(true);
   };
@@ -66,11 +83,12 @@ export const IssuesPage: React.FC = () => {
     setTitle(issue.title);
     setStudyId(issue.study_id || '');
     setDescription(issue.description || '');
-    setCategory(issue.category);
+    setCategory(issue.category || '과제');
     setPriority(issue.priority || 'Medium');
     setOwner(issue.owner || '');
-    setDueDate(issue.due_date);
+    setDueDate(issue.due_date || format(new Date(), 'yyyy-MM-dd'));
     setDiscoveredDate(issue.discovered_date || format(new Date(), 'yyyy-MM-dd'));
+    setRelatedFiles(issue.related_files || '');
     setStatus(issue.status);
     setIsWaitingItem(issue.is_waiting_item || false);
     setWaitingTarget(issue.waiting_target || '');
@@ -82,17 +100,18 @@ export const IssuesPage: React.FC = () => {
     if (!title.trim()) return;
 
     const payload = {
-      title,
-      study_id: studyId || undefined,
-      description: description || undefined,
-      category,
+      title: title.trim(),
+      study_id: studyId || null,
+      description: description.trim() || undefined,
+      category: category.trim() || '과제',
       priority,
-      owner: owner || undefined,
+      owner: owner.trim() || undefined,
       due_date: dueDate,
       discovered_date: discoveredDate || undefined,
+      related_files: relatedFiles.trim() || undefined,
       status,
-      is_waiting_item: isWaitingItem,
-      waiting_target: isWaitingItem ? waitingTarget : undefined,
+      is_waiting_item: status === '해결' ? false : isWaitingItem,
+      waiting_target: status !== '해결' && isWaitingItem ? waitingTarget.trim() : undefined,
     };
 
     if (selectedIssue) {
@@ -108,11 +127,13 @@ export const IssuesPage: React.FC = () => {
     await deleteIssue(id);
   };
 
+  const todayStr = format(new Date(), 'yyyy-MM-dd');
+
   // Filter Issues
   const filteredIssues = useMemo(() => {
     return issues.filter(issue => {
       if (selectedStudyFilter && issue.study_id !== selectedStudyFilter) return false;
-      if (activeTab === 'waiting') return issue.is_waiting_item;
+      if (activeTab === 'waiting') return Boolean(issue.is_waiting_item && issue.status !== '해결');
       if (activeTab === 'in_progress') return issue.status === '진행중';
       if (activeTab === 'resolved') return issue.status === '해결';
       return true;
@@ -133,10 +154,13 @@ export const IssuesPage: React.FC = () => {
     return <span className={`px-2.5 py-1 rounded-xl border text-xs font-bold flex items-center gap-1 ${cfg.cls}`}><Flag className="w-3 h-3" />{cfg.label}</span>;
   };
 
-  const waitingCount = useMemo(() => issues.filter(i => i.is_waiting_item).length, [issues]);
+  const waitingCount = useMemo(
+    () => issues.filter(i => i.is_waiting_item && i.status !== '해결').length,
+    [issues]
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-20 md:pb-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-6 rounded-3xl shadow-xl">
         <div>
@@ -165,7 +189,7 @@ export const IssuesPage: React.FC = () => {
           ].map(tab => (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key as any)}
+              onClick={() => setActiveTab(tab.key as IssueTab)}
               className={`px-4 py-2 rounded-2xl text-xs font-bold transition ${
                 activeTab === tab.key ? tab.activeClass : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
               }`}
@@ -197,7 +221,7 @@ export const IssuesPage: React.FC = () => {
           </div>
         ) : (
           filteredIssues.map(issue => {
-            const isOverdue = issue.status !== '해결' && new Date(issue.due_date) < new Date(format(new Date(), 'yyyy-MM-dd'));
+            const isOverdue = issue.status !== '해결' && Boolean(issue.due_date) && issue.due_date < todayStr;
             return (
               <div
                 key={issue.id}
@@ -210,7 +234,7 @@ export const IssuesPage: React.FC = () => {
                   <div className="flex items-center gap-2 flex-wrap">
                     {getStatusBadge(issue.status)}
                     {getPriorityBadge(issue.priority)}
-                    {issue.is_waiting_item && (
+                    {issue.is_waiting_item && issue.status !== '해결' && (
                       <span className="px-2.5 py-1 rounded-xl bg-amber-950/60 text-amber-300 border border-amber-800/80 text-xs font-bold flex items-center gap-1">
                         <Hourglass className="w-3.5 h-3.5 text-amber-400" />
                         <span>Waiting: {issue.waiting_target || '회신대기'}</span>
@@ -221,7 +245,7 @@ export const IssuesPage: React.FC = () => {
                   <div className="flex items-center gap-2 text-xs font-mono">
                     <Calendar className="w-3.5 h-3.5 text-slate-500" />
                     <span className={isOverdue ? 'text-rose-400 font-bold' : 'text-slate-400'}>
-                      Due: {issue.due_date} {isOverdue && '(지연됨)'}
+                      Due: {issue.due_date || '-'} {isOverdue && '(지연됨)'}
                     </span>
                   </div>
                 </div>
@@ -232,7 +256,7 @@ export const IssuesPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-400">
-                  <div className="flex items-center gap-4">
+                  <div className="flex flex-wrap items-center gap-3">
                     {issue.owner && (
                       <span className="flex items-center gap-1">
                         <User className="w-3.5 h-3.5 text-slate-500" />
@@ -243,10 +267,23 @@ export const IssuesPage: React.FC = () => {
                     {issue.discovered_date && (
                       <span className="text-slate-500 text-[10px]">발견: {issue.discovered_date}</span>
                     )}
+                    {issue.related_files && (
+                      <a
+                        href={issue.related_files}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={e => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>관련 링크</span>
+                      </a>
+                    )}
                   </div>
                   <button
                     onClick={e => { e.stopPropagation(); handleDelete(issue.id); }}
-                    className="p-1 text-slate-600 hover:text-rose-400 transition"
+                    className="p-1 text-slate-600 hover:text-rose-400 transition shrink-0"
+                    title="이슈 삭제"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -371,15 +408,27 @@ export const IssuesPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* 발견일 */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-400 mb-1">발견일 (Discovered Date)</label>
-                <input
-                  type="date"
-                  value={discoveredDate}
-                  onChange={e => setDiscoveredDate(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
-                />
+              {/* 발견일 + 관련 링크 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">발견일 (Discovered Date)</label>
+                  <input
+                    type="date"
+                    value={discoveredDate}
+                    onChange={e => setDiscoveredDate(e.target.value)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-400 mb-1">관련 파일 / 메일 링크 (선택)</label>
+                  <input
+                    type="url"
+                    value={relatedFiles}
+                    onChange={e => setRelatedFiles(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
               </div>
 
               {/* 이슈 상세 */}

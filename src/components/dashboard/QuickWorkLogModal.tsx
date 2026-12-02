@@ -11,14 +11,14 @@ interface QuickWorkLogModalProps {
 
 export const QuickWorkLogModal: React.FC<QuickWorkLogModalProps> = ({ isOpen, onClose }) => {
   const { studies, addWorkLog } = useData();
-  const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [date, setDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
   const [studyId, setStudyId] = useState<string>('');
   const [workType, setWorkType] = useState<WorkType>('CRA');
   const [content, setContent] = useState('');
   const [hours, setHours] = useState(1);
   const [needsFollowup, setNeedsFollowup] = useState(false);
   const [nextAction, setNextAction] = useState('');
-  const [dueDate, setDueDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [dueDate, setDueDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
 
   if (!isOpen) return null;
 
@@ -30,17 +30,13 @@ export const QuickWorkLogModal: React.FC<QuickWorkLogModalProps> = ({ isOpen, on
       date,
       study_id: studyId || null,
       work_type: workType,
-      content,
-      hours: Number(hours),
+      content: content.trim(),
+      hours: Number(hours) || 1,
       needs_followup: needsFollowup,
-      next_action: needsFollowup ? nextAction : undefined,
+      next_action: needsFollowup ? nextAction.trim() : undefined,
       due_date: needsFollowup ? dueDate : undefined,
     });
 
-    // Reset & Close
-    setContent('');
-    setNeedsFollowup(false);
-    setNextAction('');
     onClose();
   };
 

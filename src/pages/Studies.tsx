@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useData } from '../context/DataContext';
-import { StudyStatus } from '../types';
+import { STUDY_PHASES, StudyStatus } from '../types';
 import { Link } from 'react-router-dom';
 import { FolderKanban, Plus, ChevronRight, Building, CheckSquare, Users, X } from 'lucide-react';
 
@@ -10,26 +10,37 @@ export const StudiesPage: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [sponsor, setSponsor] = useState('');
-  const [phase, setPhase] = useState('Phase III');
+  const [phase, setPhase] = useState<string>('Phase III');
   const [status, setStatus] = useState<StudyStatus>('Active');
   const [siteTotal, setSiteTotal] = useState(5);
   const [siteClosed, setSiteClosed] = useState(0);
+
+  const openAddModal = () => {
+    setName('');
+    setSponsor('');
+    setPhase('Phase III');
+    setStatus('Active');
+    setSiteTotal(5);
+    setSiteClosed(0);
+    setIsModalOpen(true);
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
+    const total = Math.max(0, Number(siteTotal) || 0);
+    const closed = Math.min(total, Math.max(0, Number(siteClosed) || 0));
+
     await addStudy({
-      name,
-      sponsor,
+      name: name.trim(),
+      sponsor: sponsor.trim() || undefined,
       phase,
       status,
-      site_total: Number(siteTotal),
-      site_closed: Number(siteClosed),
+      site_total: total,
+      site_closed: closed,
     });
 
-    setName('');
-    setSponsor('');
     setIsModalOpen(false);
   };
 
@@ -46,7 +57,7 @@ export const StudiesPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-20 md:pb-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-6 rounded-3xl shadow-xl">
         <div>
@@ -57,7 +68,7 @@ export const StudiesPage: React.FC = () => {
         </div>
 
         <button
-          onClick={() => setIsModalOpen(true)}
+          onClick={openAddModal}
           className="px-5 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm rounded-2xl shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition active:scale-[0.98] shrink-0"
         >
           <Plus className="w-5 h-5 stroke-[2.5]" />
@@ -66,6 +77,11 @@ export const StudiesPage: React.FC = () => {
       </div>
 
       {/* Study Cards Grid */}
+      {studies.length === 0 ? (
+        <div className="p-12 text-center text-slate-500 bg-slate-900 border border-slate-800 rounded-3xl text-xs">
+          등록된 과제가 없습니다. 우측 상단에서 신규 과제를 등록해보세요.
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {studies.map((study) => {
           const studyMilestones = milestones.filter((m) => m.study_id === study.id);
@@ -81,13 +97,13 @@ export const StudiesPage: React.FC = () => {
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <span className="text-xs font-semibold text-blue-400 tracking-wide uppercase">{study.phase || 'Phase N/A'}</span>
-                    <h2 className="text-lg font-bold text-white group-hover:text-blue-300 transition line-clamp-1">
+                    <h2 className="text-lg font-bold text-white group-hover:text-blue-300 transition line-clamp-2 break-keep">
                       {study.name}
                     </h2>
                   </div>
-                  {getStatusBadge(study.status)}
+                  <div className="shrink-0">{getStatusBadge(study.status)}</div>
                 </div>
 
                 <div className="flex items-center gap-4 text-xs text-slate-400 border-t border-slate-800/80 pt-3">
@@ -131,6 +147,7 @@ export const StudiesPage: React.FC = () => {
           );
         })}
       </div>
+      )}
 
       {/* Add Study Modal */}
       {isModalOpen && (
@@ -178,11 +195,9 @@ export const StudiesPage: React.FC = () => {
                     onChange={(e) => setPhase(e.target.value)}
                     className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                   >
-                    <option value="Phase I">Phase I</option>
-                    <option value="Phase II">Phase II</option>
-                    <option value="Phase III">Phase III</option>
-                    <option value="Phase IV">Phase IV</option>
-                    <option value="NIS / 관찰연구">NIS / 관찰연구</option>
+                    {STUDY_PHASES.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -206,9 +221,13 @@ export const StudiesPage: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-400 mb-1">전체 Site 수</label>
                   <input
                     type="number"
-                    min="1"
+                    min="0"
                     value={siteTotal}
-                    onChange={(e) => setSiteTotal(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextTotal = Math.max(0, Number(e.target.value) || 0);
+                      setSiteTotal(nextTotal);
+                      if (siteClosed > nextTotal) setSiteClosed(nextTotal);
+                    }}
                     className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>

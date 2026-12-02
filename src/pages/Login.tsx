@@ -95,7 +95,7 @@ export const Login: React.FC = () => {
           >
             <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-300 min-w-0">
               <Smartphone className="w-4 h-4 text-indigo-400 shrink-0" />
-              <span className="truncate break-keep">📱 앱으로 사용하기 (가이드)</span>
+              <span className="truncate break-keep">앱으로 사용하기 (가이드)</span>
             </div>
             {showPwaGuide ? (
               <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
@@ -193,7 +193,7 @@ export const Login: React.FC = () => {
                     <div className="min-w-0">
                       <p className="font-semibold text-slate-200 leading-snug">'설치' 누르기 완료</p>
                       <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                        주소창 없는 **독립 실행 독립 앱**으로 홈 화면에 생성됩니다!
+                        주소창 없는 <strong className="text-slate-200">독립 실행 앱</strong>으로 홈 화면에 생성됩니다!
                       </p>
                     </div>
                   </div>

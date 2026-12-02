@@ -13,9 +13,10 @@ import {
   Layers
 } from 'lucide-react';
 import { format, addDays } from 'date-fns';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 export const Dashboard: React.FC = () => {
+  const navigate = useNavigate();
   const { issues, trainings, waitingItems, getDashboardSummary, toggleWaitingResolved } = useData();
   const [isQuickLogOpen, setIsQuickLogOpen] = useState(false);
   const [activeMobileCardIndex, setActiveMobileCardIndex] = useState(0);
@@ -75,7 +76,7 @@ export const Dashboard: React.FC = () => {
       urgent: false,
       activeBg: 'bg-purple-950/30 border-purple-800/60 text-purple-200',
       dotColor: 'bg-purple-400',
-      link: '/issues',
+      link: '/issues?tab=waiting',
     },
     {
       id: 'overdue',
@@ -127,7 +128,13 @@ export const Dashboard: React.FC = () => {
             </div>
           </div>
           <button
-            onClick={() => setIsQuickLogOpen(true)}
+            onClick={() => {
+              if (summary.workLogMissingToday) {
+                setIsQuickLogOpen(true);
+              } else {
+                navigate('/issues');
+              }
+            }}
             className="px-2.5 py-1 bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold rounded-lg shrink-0 active:scale-95 transition"
           >
             빠른 대응
@@ -190,15 +197,20 @@ export const Dashboard: React.FC = () => {
           <span className="flex items-center gap-1 font-semibold text-slate-300">
             <Layers className="w-3.5 h-3.5 text-blue-400" /> 요약 카드 스와이프
           </span>
-          <span className="text-[10px] text-slate-500 font-mono">1 / 6 항목</span>
+          <span className="text-[10px] text-slate-500 font-mono">
+            {activeMobileCardIndex + 1} / {cardsData.length} 항목
+          </span>
         </div>
         
         <div 
           className="flex overflow-x-auto snap-x snap-mandatory space-x-3 no-scrollbar py-1 px-0.5"
           onScroll={(e) => {
             const target = e.currentTarget;
-            const index = Math.round(target.scrollLeft / (target.clientWidth * 0.45));
-            setActiveMobileCardIndex(Math.min(5, Math.max(0, index)));
+            const maxScroll = target.scrollWidth - target.clientWidth;
+            if (maxScroll <= 0) return;
+            const ratio = target.scrollLeft / maxScroll;
+            const index = Math.round(ratio * (cardsData.length - 1));
+            setActiveMobileCardIndex(Math.min(cardsData.length - 1, Math.max(0, index)));
           }}
         >
           {cardsData.map((card) => (
@@ -240,12 +252,12 @@ export const Dashboard: React.FC = () => {
       {/* Urgent Color-Coded Due Sections */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
-        {/* 🔴 오늘 마감 & Overdue */}
+        {/* 오늘 마감 & Overdue */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-4 backdrop-blur-sm card-spring">
           <div className="flex items-center justify-between">
             <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-rose-500 animate-pulse" />
-              🔴 오늘 마감 & Overdue ({dueTodayItems.length + overdueItems.length})
+              오늘 마감 & Overdue ({dueTodayItems.length + overdueItems.length})
             </h2>
             <span className="text-xs text-rose-400 font-semibold bg-rose-950/60 px-2 py-0.5 rounded-md border border-rose-800/40">우선 처리</span>
           </div>
@@ -257,7 +269,11 @@ export const Dashboard: React.FC = () => {
           ) : (
             <div className="space-y-2.5">
               {overdueItems.map(item => (
-                <div key={item.id} className="p-3 bg-red-950/50 border border-red-800/80 rounded-2xl flex items-center justify-between card-spring">
+                <Link
+                  key={`${item.type}-${item.id}`}
+                  to={item.type === 'training' ? '/trainings' : '/issues'}
+                  className="p-3 bg-red-950/50 border border-red-800/80 hover:border-red-500/80 rounded-2xl flex items-center justify-between card-spring"
+                >
                   <div className="space-y-0.5 min-w-0 pr-2">
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded bg-red-800 text-red-100 text-[10px] font-bold">OVERDUE</span>
@@ -266,11 +282,15 @@ export const Dashboard: React.FC = () => {
                     <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.title}</p>
                   </div>
                   <span className="text-xs font-mono font-semibold text-red-300 shrink-0">{item.due}</span>
-                </div>
+                </Link>
               ))}
 
               {dueTodayItems.map(item => (
-                <div key={item.id} className="p-3 bg-rose-950/30 border border-rose-800/50 rounded-2xl flex items-center justify-between card-spring">
+                <Link
+                  key={`${item.type}-${item.id}`}
+                  to={item.type === 'training' ? '/trainings' : '/issues'}
+                  className="p-3 bg-rose-950/30 border border-rose-800/50 hover:border-rose-500/80 rounded-2xl flex items-center justify-between card-spring"
+                >
                   <div className="space-y-0.5 min-w-0 pr-2">
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">오늘 마감</span>
@@ -279,18 +299,18 @@ export const Dashboard: React.FC = () => {
                     <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.title}</p>
                   </div>
                   <span className="text-xs font-mono font-semibold text-rose-300 shrink-0">오늘</span>
-                </div>
+                </Link>
               ))}
             </div>
           )}
         </div>
 
-        {/* 🟠 3일 이내 마감 */}
+        {/* 3일 이내 마감 */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-4 backdrop-blur-sm card-spring">
           <div className="flex items-center justify-between">
             <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
               <span className="w-3 h-3 rounded-full bg-amber-500" />
-              🟠 3일 이내 마감 ({dueWithin3DaysItems.length})
+              3일 이내 마감 ({dueWithin3DaysItems.length})
             </h2>
             <span className="text-xs text-amber-400 font-medium font-mono">D-1 ~ D-3</span>
           </div>
@@ -302,7 +322,11 @@ export const Dashboard: React.FC = () => {
           ) : (
             <div className="space-y-2.5">
               {dueWithin3DaysItems.map(item => (
-                <div key={item.id} className="p-3 bg-amber-950/30 border border-amber-800/50 rounded-2xl flex items-center justify-between card-spring">
+                <Link
+                  key={`${item.type}-${item.id}`}
+                  to={item.type === 'training' ? '/trainings' : '/issues'}
+                  className="p-3 bg-amber-950/30 border border-amber-800/50 hover:border-amber-500/80 rounded-2xl flex items-center justify-between card-spring"
+                >
                   <div className="space-y-0.5 min-w-0 pr-2">
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-semibold">임박</span>
@@ -311,7 +335,7 @@ export const Dashboard: React.FC = () => {
                     <p className="text-xs sm:text-sm font-semibold text-white truncate">{item.title}</p>
                   </div>
                   <span className="text-xs font-mono font-medium text-amber-300 shrink-0">{item.due}</span>
-                </div>
+                </Link>
               ))}
             </div>
           )}
@@ -322,12 +346,12 @@ export const Dashboard: React.FC = () => {
       {/* Secondary Lists: Outstanding Issues & Waiting For */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
-        {/* ⚠️ Outstanding Issue Summary */}
+        {/* Outstanding Issue Summary */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-4 backdrop-blur-sm card-spring">
           <div className="flex items-center justify-between">
             <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-amber-400" />
-              ⚠️ Outstanding Issues ({activeIssues.length})
+              Outstanding Issues ({activeIssues.length})
             </h2>
             <Link to="/issues" className="text-xs text-blue-400 hover:text-blue-300 hover:underline flex items-center gap-1 font-medium active:scale-95 transition">
               전체보기 <ChevronRight className="w-3.5 h-3.5" />
@@ -341,7 +365,11 @@ export const Dashboard: React.FC = () => {
           ) : (
             <div className="space-y-2.5">
               {activeIssues.slice(0, 4).map(issue => (
-                <div key={issue.id} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-2xl flex items-center justify-between card-spring">
+                <Link
+                  key={issue.id}
+                  to="/issues"
+                  className="p-3.5 bg-slate-950/60 border border-slate-800 hover:border-blue-500/60 rounded-2xl flex items-center justify-between card-spring"
+                >
                   <div className="space-y-1 min-w-0 pr-2">
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-blue-400 font-medium truncate">{issue.studies?.name || '공통'}</span>
@@ -353,20 +381,28 @@ export const Dashboard: React.FC = () => {
                   {issue.due_date && (
                     <span className="text-xs font-mono text-slate-400 shrink-0">{issue.due_date}</span>
                   )}
-                </div>
+                </Link>
               ))}
+              {activeIssues.length > 4 && (
+                <Link
+                  to="/issues"
+                  className="block text-center py-2 text-xs font-semibold text-blue-400 hover:text-blue-300 bg-slate-950/40 hover:bg-slate-800/60 border border-slate-800/80 rounded-xl transition"
+                >
+                  + {activeIssues.length - 4}건 더 보기
+                </Link>
+              )}
             </div>
           )}
         </div>
 
-        {/* 🟣 Waiting For List */}
+        {/* Waiting For List */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-4 sm:p-5 space-y-4 backdrop-blur-sm card-spring">
           <div className="flex items-center justify-between">
             <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
               <Hourglass className="w-4 h-4 text-purple-400" />
-              🟣 Waiting For ({unresolvedWaiting.length})
+              Waiting For ({unresolvedWaiting.length})
             </h2>
-            <Link to="/issues" className="text-xs text-purple-400 hover:text-purple-300 hover:underline flex items-center gap-1 font-medium active:scale-95 transition">
+            <Link to="/issues?tab=waiting" className="text-xs text-purple-400 hover:text-purple-300 hover:underline flex items-center gap-1 font-medium active:scale-95 transition">
               Waiting 탭 바로가기 <ChevronRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -408,11 +444,13 @@ export const Dashboard: React.FC = () => {
         <Plus className="w-7 h-7 stroke-[2.5]" />
       </button>
 
-      {/* Quick Work Log Modal */}
-      <QuickWorkLogModal
-        isOpen={isQuickLogOpen}
-        onClose={() => setIsQuickLogOpen(false)}
-      />
+      {/* Quick Work Log Modal (conditionally mounted so state resets cleanly on each open) */}
+      {isQuickLogOpen && (
+        <QuickWorkLogModal
+          isOpen={isQuickLogOpen}
+          onClose={() => setIsQuickLogOpen(false)}
+        />
+      )}
     </div>
   );
 };

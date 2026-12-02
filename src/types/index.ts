@@ -1,4 +1,13 @@
 export type StudyStatus = 'Active' | 'Closed' | 'Suspended' | 'Completed';
+export const STUDY_PHASES = [
+  'Phase I',
+  'Phase II',
+  'Phase III',
+  'Phase IV',
+  'PMS',
+  'NIS / 관찰연구',
+  '기타',
+] as const;
 export type ContactRole = 'CRA' | 'DM' | 'Safety' | 'PV' | '통계' | '의뢰자' | '기타';
 export type WorkType = 'CRA' | 'PL' | 'Client communication' | 'Meeting' | 'Admin' | 'IRB' | 'Monitoring' | 'Report' | '기타';
 export type TrainingStatus = '완료' | '예정' | '미수강';

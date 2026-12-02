@@ -122,11 +122,11 @@ export const TrainingPage: React.FC = () => {
   const getStatusBadge = (st: TrainingStatus) => {
     switch (st) {
       case '완료':
-        return <span className="px-2.5 py-1 rounded-xl bg-emerald-950/60 text-emerald-300 border border-emerald-800 text-xs font-bold flex items-center gap-1 shrink-0"><CheckCircle2 className="w-3.5 h-3.5" /> 완료</span>;
+        return <span className="px-2.5 py-1 rounded-xl bg-emerald-950/60 text-emerald-300 border border-emerald-800 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"><CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> 완료</span>;
       case '예정':
-        return <span className="px-2.5 py-1 rounded-xl bg-amber-950/60 text-amber-300 border border-amber-800 text-xs font-bold flex items-center gap-1 shrink-0"><Clock className="w-3.5 h-3.5" /> 예정</span>;
+        return <span className="px-2.5 py-1 rounded-xl bg-amber-950/60 text-amber-300 border border-amber-800 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"><Clock className="w-3.5 h-3.5 shrink-0" /> 예정</span>;
       case '미수강':
-        return <span className="px-2.5 py-1 rounded-xl bg-rose-950/60 text-rose-300 border border-rose-800 text-xs font-bold flex items-center gap-1 shrink-0"><AlertCircle className="w-3.5 h-3.5" /> 미수강</span>;
+        return <span className="px-2.5 py-1 rounded-xl bg-rose-950/60 text-rose-300 border border-rose-800 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"><AlertCircle className="w-3.5 h-3.5 shrink-0" /> 미수강</span>;
     }
   };
 
@@ -215,7 +215,8 @@ export const TrainingPage: React.FC = () => {
                 </div>
 
                 <button
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     if (!window.confirm('이 교육 항목을 삭제하시겠습니까?')) return;
                     deleteTraining(t.id);
                   }}
@@ -259,14 +260,14 @@ export const TrainingPage: React.FC = () => {
                     className="hover:bg-slate-800/60 cursor-pointer transition-colors duration-150"
                   >
                     <td className="px-6 py-4 font-semibold text-white">{t.name}</td>
-                    <td className="px-6 py-4">{getStatusBadge(t.status)}</td>
-                    <td className="px-6 py-4 font-mono font-medium text-slate-300">
+                    <td className="px-6 py-4 whitespace-nowrap">{getStatusBadge(t.status)}</td>
+                    <td className="px-6 py-4 font-mono font-medium text-slate-300 whitespace-nowrap">
                       {t.due_date || '-'}
                     </td>
-                    <td className="px-6 py-4 font-mono text-slate-400">
+                    <td className="px-6 py-4 font-mono text-slate-400 whitespace-nowrap">
                       {t.completed_date || '-'}
                     </td>
-                    <td className="px-6 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-6 py-4 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-2">
                         {t.link && (
                           <a
@@ -391,18 +392,37 @@ export const TrainingPage: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-300">수료증 파일 첨부 (Supabase Storage)</label>
                 
                 {certificateUrl ? (
-                  <div className="flex items-center justify-between bg-slate-900 px-3 py-2 rounded-xl text-xs">
-                    <span className="text-emerald-400 font-semibold truncate max-w-[240px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 rounded-xl text-xs">
+                    <span className="text-emerald-400 font-semibold truncate max-w-[200px]">
                       ✅ 수료증 파일 첨부됨
                     </span>
-                    <a
-                      href={certificateUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-blue-400 underline font-medium"
-                    >
-                      보기
-                    </a>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={certificateUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-blue-400 rounded-lg font-medium transition"
+                      >
+                        보기
+                      </a>
+                      <label className="cursor-pointer px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg font-medium transition">
+                        {uploading ? '업로드 중...' : '변경'}
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          onChange={handleFileUpload}
+                          disabled={uploading}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setCertificateUrl('')}
+                        className="px-2 py-1 bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 rounded-lg font-medium transition"
+                      >
+                        삭제
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="flex items-center gap-3">

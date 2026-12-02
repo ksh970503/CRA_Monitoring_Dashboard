@@ -66,6 +66,9 @@ const isUUID = (str?: string | null) => {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 };
 
+const createLocalId = (prefix: string) =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
 interface DataProviderProps {
   children: React.ReactNode;
   userId?: string | null;   // null/undefined = guest (demo) mode
@@ -127,114 +130,26 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     loadMockData(keys);
   }, [storagePrefix, loadMockData]);
 
-  // Seed user data to Supabase if newly registered user has an empty DB
-  const seedUserDataToSupabase = useCallback(async () => {
-    if (!isSupabaseConfigured || isGuest || !userId) return;
-    try {
-      // 1. Insert studies with explicit user_id
-      const studyIdMap: Record<string, string> = {};
-      for (const s of MOCK_STUDIES) {
-        const { data, error } = await supabase.from('studies').insert([{
-          user_id: userId,
-          name: s.name,
-          sponsor: s.sponsor || null,
-          phase: s.phase || null,
-          status: s.status,
-          site_total: s.site_total,
-          site_closed: s.site_closed
-        }]).select().single();
-        if (error) console.error('Seed studies error:', error);
-        if (data) studyIdMap[s.id] = data.id;
+  // Helper to hydrate issues with active waiting_items state
+  const hydrateIssuesWithWaiting = useCallback((loadedIssues: Issue[], loadedWaiting: WaitingItem[]): Issue[] => {
+    const activeWaitingByIssueId = new Map<string, WaitingItem>();
+    loadedWaiting.forEach((w) => {
+      if (w.issue_id && !w.resolved) {
+        activeWaitingByIssueId.set(w.issue_id, w);
       }
-
-      // 2. Insert contacts
-      for (const c of MOCK_CONTACTS) {
-        await supabase.from('study_contacts').insert([{
-          user_id: userId,
-          study_id: studyIdMap[c.study_id] || null,
-          role: c.role,
-          name: c.name,
-          email: c.email || null,
-          phone: c.phone || null
-        }]);
+    });
+    return loadedIssues.map((issue) => {
+      const linked = activeWaitingByIssueId.get(issue.id);
+      if (linked && issue.status !== '해결') {
+        return {
+          ...issue,
+          is_waiting_item: true,
+          waiting_target: issue.waiting_target || linked.waiting_on,
+        };
       }
-
-      // 3. Insert milestones
-      for (const m of MOCK_MILESTONES) {
-        await supabase.from('study_milestones').insert([{
-          user_id: userId,
-          study_id: studyIdMap[m.study_id] || null,
-          title: m.title,
-          done: m.done,
-          done_date: m.done_date || null,
-          sort_order: m.sort_order
-        }]);
-      }
-
-      // 4. Insert work_logs
-      const workLogIdMap: Record<string, string> = {};
-      for (const w of MOCK_WORK_LOGS) {
-        const { data } = await supabase.from('work_logs').insert([{
-          user_id: userId,
-          date: w.date,
-          study_id: w.study_id ? (studyIdMap[w.study_id] || null) : null,
-          work_type: w.work_type,
-          content: w.content,
-          hours: w.hours,
-          needs_followup: w.needs_followup,
-          next_action: w.next_action || null,
-          due_date: w.due_date || null
-        }]).select().single();
-        if (data) workLogIdMap[w.id] = data.id;
-      }
-
-      // 5. Insert trainings
-      for (const t of MOCK_TRAININGS) {
-        await supabase.from('trainings').insert([{
-          user_id: userId,
-          name: t.name,
-          status: t.status,
-          due_date: t.due_date || null,
-          link: t.link || null,
-          completed_date: t.completed_date || null
-        }]);
-      }
-
-      // 6. Insert issues
-      const issueIdMap: Record<string, string> = {};
-      for (const i of MOCK_ISSUES) {
-        const { data } = await supabase.from('issues').insert([{
-          user_id: userId,
-          study_id: i.study_id ? (studyIdMap[i.study_id] || null) : null,
-          title: i.title,
-          description: i.description || null,
-          category: i.category || null,
-          owner: i.owner || null,
-          due_date: i.due_date || null,
-          status: i.status,
-          discovered_date: i.discovered_date || null,
-          related_files: i.related_files || null,
-          source_log_id: i.source_log_id ? (workLogIdMap[i.source_log_id] || null) : null
-        }]).select().single();
-        if (data) issueIdMap[i.id] = data.id;
-      }
-
-      // 7. Insert waiting_items
-      for (const wt of MOCK_WAITING) {
-        await supabase.from('waiting_items').insert([{
-          user_id: userId,
-          issue_id: wt.issue_id ? (issueIdMap[wt.issue_id] || null) : null,
-          study_id: wt.study_id ? (studyIdMap[wt.study_id] || null) : null,
-          title: wt.title,
-          waiting_on: wt.waiting_on,
-          created_date: wt.created_date,
-          resolved: wt.resolved
-        }]);
-      }
-    } catch (err) {
-      console.error('Failed to seed user data into Supabase:', err);
-    }
-  }, [isGuest, userId]);
+      return issue;
+    });
+  }, []);
 
   // Sync All current local state to Supabase manually/automatically
   const syncAllToSupabase = async (silent: boolean = false) => {
@@ -298,6 +213,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             study_id: studyId,
             role: c.role,
             name: c.name,
+            org: c.org || null,
             email: c.email || null,
             phone: c.phone || null
           });
@@ -308,6 +224,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             study_id: studyId,
             role: c.role,
             name: c.name,
+            org: c.org || null,
             email: c.email || null,
             phone: c.phone || null
           }]);
@@ -325,6 +242,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             study_id: studyId,
             title: m.title,
             done: m.done,
+            due_date: m.due_date || null,
             done_date: m.done_date || null,
             sort_order: m.sort_order || 0
           });
@@ -335,6 +253,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             study_id: studyId,
             title: m.title,
             done: m.done,
+            due_date: m.due_date || null,
             done_date: m.done_date || null,
             sort_order: m.sort_order || 0
           }]);
@@ -376,6 +295,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       }
 
       // 3. Issues
+      const issueIdMap: Record<string, string> = {};
       for (const i of issues) {
         const studyId = isUUID(i.study_id) ? i.study_id : (studyIdMap[i.study_id || ''] || null);
         if (isUUID(i.id)) {
@@ -386,27 +306,35 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             title: i.title,
             description: i.description || null,
             category: i.category || null,
+            priority: i.priority || 'Medium',
             owner: i.owner || null,
             due_date: i.due_date || null,
             status: i.status,
+            is_waiting_item: Boolean(i.is_waiting_item && i.status !== '해결'),
+            waiting_target: i.is_waiting_item && i.status !== '해결' ? (i.waiting_target || null) : null,
             discovered_date: i.discovered_date || null,
             related_files: i.related_files || null
           });
           recordResult(error);
+          issueIdMap[i.id] = i.id;
         } else {
-          const { error } = await supabase.from('issues').insert([{
+          const { data, error } = await supabase.from('issues').insert([{
             user_id: userId,
             study_id: studyId,
             title: i.title,
             description: i.description || null,
             category: i.category || null,
+            priority: i.priority || 'Medium',
             owner: i.owner || null,
             due_date: i.due_date || null,
             status: i.status,
+            is_waiting_item: Boolean(i.is_waiting_item && i.status !== '해결'),
+            waiting_target: i.is_waiting_item && i.status !== '해결' ? (i.waiting_target || null) : null,
             discovered_date: i.discovered_date || null,
             related_files: i.related_files || null
-          }]);
+          }]).select().single();
           recordResult(error);
+          if (data) issueIdMap[i.id] = data.id;
         }
       }
 
@@ -420,7 +348,8 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             status: t.status,
             due_date: t.due_date || null,
             link: t.link || null,
-            completed_date: t.completed_date || null
+            completed_date: t.completed_date || null,
+            certificate_file_url: t.certificate_file_url || null
           });
           recordResult(error);
         } else {
@@ -430,7 +359,8 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             status: t.status,
             due_date: t.due_date || null,
             link: t.link || null,
-            completed_date: t.completed_date || null
+            completed_date: t.completed_date || null,
+            certificate_file_url: t.certificate_file_url || null
           }]);
           recordResult(error);
         }
@@ -439,10 +369,12 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       // 5. Waiting Items
       for (const wt of waitingItems) {
         const studyId = isUUID(wt.study_id) ? wt.study_id : (studyIdMap[wt.study_id || ''] || null);
+        const issueId = isUUID(wt.issue_id) ? wt.issue_id : (issueIdMap[wt.issue_id || ''] || null);
         if (isUUID(wt.id)) {
           const { error } = await supabase.from('waiting_items').upsert({
             id: wt.id,
             user_id: userId,
+            issue_id: issueId,
             study_id: studyId,
             title: wt.title,
             waiting_on: wt.waiting_on,
@@ -453,6 +385,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         } else {
           const { error } = await supabase.from('waiting_items').insert([{
             user_id: userId,
+            issue_id: issueId,
             study_id: studyId,
             title: wt.title,
             waiting_on: wt.waiting_on,
@@ -468,21 +401,22 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       if (failCount === 0) {
         // 성공 시 완전한 UUID 동기화를 위해 서버에서 최신 상태를 강제로 가져와 리셋합니다.
         const [sRes, cRes, mRes, wRes, tRes, iRes, wtRes] = await Promise.all([
-          supabase.from('studies').select('*'),
+          supabase.from('studies').select('*').order('created_at', { ascending: false }),
           supabase.from('study_contacts').select('*'),
-          supabase.from('study_milestones').select('*'),
-          supabase.from('work_logs').select('*, studies(name)'),
-          supabase.from('trainings').select('*'),
-          supabase.from('issues').select('*, studies(name)'),
-          supabase.from('waiting_items').select('*, studies(name)')
+          supabase.from('study_milestones').select('*').order('sort_order'),
+          supabase.from('work_logs').select('*, studies(name)').order('date', { ascending: false }),
+          supabase.from('trainings').select('*').order('due_date'),
+          supabase.from('issues').select('*, studies(name)').order('due_date'),
+          supabase.from('waiting_items').select('*, studies(name), issues(title)')
         ]);
+        const loadedWaiting = wtRes.data || [];
         if (sRes.data) setStudies(sRes.data);
         if (cRes.data) setContacts(cRes.data);
         if (mRes.data) setMilestones(mRes.data);
         if (wRes.data) setWorkLogs(wRes.data);
         if (tRes.data) setTrainings(tRes.data);
-        if (iRes.data) setIssues(iRes.data);
-        if (wtRes.data) setWaitingItems(wtRes.data);
+        if (iRes.data) setIssues(hydrateIssuesWithWaiting(iRes.data, loadedWaiting));
+        if (wtRes.data) setWaitingItems(loadedWaiting);
       }
 
       if (failCount > 0) {
@@ -544,33 +478,14 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
         if (sRes.error) throw sRes.error;
 
-        if ((sRes.data || []).length === 0) {
-          await seedUserDataToSupabase();
-          const [sRes2, cRes2, mRes2, wRes2, tRes2, iRes2, wtRes2] = await Promise.all([
-            supabase.from('studies').select('*').order('created_at', { ascending: false }),
-            supabase.from('study_contacts').select('*'),
-            supabase.from('study_milestones').select('*').order('sort_order'),
-            supabase.from('work_logs').select('*, studies(name)').order('date', { ascending: false }),
-            supabase.from('trainings').select('*').order('due_date'),
-            supabase.from('issues').select('*, studies(name)').order('due_date'),
-            supabase.from('waiting_items').select('*, studies(name), issues(title)'),
-          ]);
-          setStudies(sRes2.data || []);
-          setContacts(cRes2.data || []);
-          setMilestones(mRes2.data || []);
-          setWorkLogs(wRes2.data || []);
-          setTrainings(tRes2.data || []);
-          setIssues(iRes2.data || []);
-          setWaitingItems(wtRes2.data || []);
-        } else {
-          setStudies(sRes.data || []);
-          setContacts(cRes.data || []);
-          setMilestones(mRes.data || []);
-          setWorkLogs(wRes.data || []);
-          setTrainings(tRes.data || []);
-          setIssues(iRes.data || []);
-          setWaitingItems(wtRes.data || []);
-        }
+        const loadedWaiting = wtRes.data || [];
+        setStudies(sRes.data || []);
+        setContacts(cRes.data || []);
+        setMilestones(mRes.data || []);
+        setWorkLogs(wRes.data || []);
+        setTrainings(tRes.data || []);
+        setIssues(hydrateIssuesWithWaiting(iRes.data || [], loadedWaiting));
+        setWaitingItems(loadedWaiting);
 
       } catch (err) {
         console.warn('Supabase fetch failed, falling back to local data gracefully:', err);
@@ -581,13 +496,18 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
     function loadFromLocalOrMock(k: ReturnType<typeof getStorageKeys>, safeguard: boolean = false) {
       const getLocal = <T,>(key: string, fallback: T): T => {
-        const item = localStorage.getItem(key);
-        return item ? JSON.parse(item) : fallback;
+        try {
+          const item = localStorage.getItem(key);
+          return item ? JSON.parse(item) : fallback;
+        } catch (err) {
+          console.warn(`Failed to parse localStorage key "${key}":`, err);
+          return fallback;
+        }
       };
 
-      const loadedStudies = getLocal(k.STUDIES, null as unknown as Study[]);
+      const loadedStudies = getLocal<Study[] | null>(k.STUDIES, null);
 
-      // 如果 safeguard가 true이면, 로컬 데이터가 로드되지 않았다고 해서 상태를 비우면 안 됩니다.
+      // safeguard가 true이면, 로컬 데이터가 로드되지 않았다고 해서 상태를 비우면 안 됩니다.
       if (!loadedStudies || loadedStudies.length === 0) {
         if (isGuest) {
           loadMockData(k);
@@ -605,17 +525,19 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       }
 
       const emptyArr: never[] = [];
+      const loadedWaiting = getLocal<WaitingItem[]>(k.WAITING, emptyArr);
+      const loadedIssues = getLocal<Issue[]>(k.ISSUES, emptyArr);
       setStudies(loadedStudies);
       setContacts(getLocal(k.CONTACTS, emptyArr));
       setMilestones(getLocal(k.MILESTONES, emptyArr));
       setWorkLogs(getLocal(k.WORK_LOGS, emptyArr));
       setTrainings(getLocal(k.TRAININGS, emptyArr));
-      setIssues(getLocal(k.ISSUES, emptyArr));
-      setWaitingItems(getLocal(k.WAITING, emptyArr));
+      setIssues(hydrateIssuesWithWaiting(loadedIssues, loadedWaiting));
+      setWaitingItems(loadedWaiting);
     }
 
     loadData();
-  }, [userId, isGuest, storagePrefix, loadMockData, seedUserDataToSupabase]);
+  }, [userId, isGuest, storagePrefix, loadMockData, hydrateIssuesWithWaiting]);
 
   // Sync to localStorage (유저별 prefix로 저장)
   useEffect(() => {
@@ -647,21 +569,29 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     return () => clearInterval(interval);
   }, [isGuest, userId]);
 
+  const resolveStudyRelation = (studyId?: string | null) => {
+    if (!studyId) return null;
+    const found = studies.find(s => s.id === studyId);
+    return found ? { name: found.name } : null;
+  };
+
   // WorkLog Add + Auto Issue creation
   const addWorkLog = async (logData: Omit<WorkLog, 'id' | 'created_at'>) => {
     const timestamp = Date.now();
+    const normalizedStudyId = logData.study_id || null;
     const newLog: WorkLog = {
       ...logData,
-      id: 'wl-' + timestamp,
+      study_id: normalizedStudyId,
+      id: createLocalId('wl'),
       created_at: new Date(timestamp).toISOString(),
-      studies: studies.find(s => s.id === logData.study_id) ? { name: studies.find(s => s.id === logData.study_id)!.name } : null
+      studies: resolveStudyRelation(normalizedStudyId),
     };
 
     if (isSupabaseConfigured && !isGuest && userId) {
       const { data, error } = await supabase.from('work_logs').insert([{
         user_id: userId,
         date: logData.date,
-        study_id: isUUID(logData.study_id) ? logData.study_id : null,
+        study_id: isUUID(normalizedStudyId) ? normalizedStudyId : null,
         work_type: logData.work_type,
         content: logData.content,
         hours: logData.hours,
@@ -678,10 +608,10 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
     setWorkLogs(prev => [newLog, ...prev]);
 
-    // Requirements: If Follow-up = Yes, automatically create an Issue
+    // Requirements: If Follow-up = Yes, automatically create an Issue (preserving study_id in local/demo mode too!)
     if (logData.needs_followup && logData.next_action) {
       await addIssue({
-        study_id: isUUID(logData.study_id) ? logData.study_id : null,
+        study_id: normalizedStudyId,
         title: `[Follow-up] ${logData.next_action}`,
         description: `업무일지 자동 생성 (${logData.date} ${logData.work_type}): ${logData.content}`,
         category: logData.work_type,
@@ -689,63 +619,108 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         due_date: logData.due_date || logData.date,
         status: '진행중',
         discovered_date: logData.date,
-        source_log_id: isUUID(newLog.id) ? newLog.id : undefined
+        source_log_id: newLog.id,
       });
     }
   };
 
   const deleteWorkLog = async (id: string) => {
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('work_logs').delete().eq('id', id);
+      const { error } = await supabase.from('work_logs').delete().eq('id', id);
+      handleSupabaseError(error, '업무일지 삭제');
     }
     setWorkLogs(prev => prev.filter(w => w.id !== id));
   };
 
   const updateWorkLog = async (id: string, updates: Partial<WorkLog>) => {
+    const existing = workLogs.find(w => w.id === id);
+    const hasStudyUpdate = 'study_id' in updates;
+    const nextStudyId = hasStudyUpdate ? (updates.study_id || null) : existing?.study_id ?? null;
+    const localPatch: Partial<WorkLog> = {
+      ...updates,
+      ...(hasStudyUpdate ? { study_id: nextStudyId, studies: resolveStudyRelation(nextStudyId) } : {}),
+    };
+
     if (isSupabaseConfigured && !isGuest && userId) {
       if (isUUID(id)) {
-        const { error } = await supabase.from('work_logs').update({
+        const dbPayload: Record<string, unknown> = {
           date: updates.date,
-          study_id: isUUID(updates.study_id) ? updates.study_id : null,
           work_type: updates.work_type,
           content: updates.content,
           hours: updates.hours,
           needs_followup: updates.needs_followup,
           next_action: updates.next_action ?? null,
           due_date: updates.due_date ?? null,
-        }).eq('id', id);
+        };
+        if (hasStudyUpdate) {
+          dbPayload.study_id = isUUID(nextStudyId) ? nextStudyId : null;
+        }
+        const { error } = await supabase.from('work_logs').update(dbPayload).eq('id', id);
         handleSupabaseError(error, '업무일지 수정(업데이트)');
       } else {
         // non-UUID (legacy string ID): insert as new row into Supabase
         const { data, error } = await supabase.from('work_logs').insert([{
           user_id: userId,
-          date: updates.date || format(new Date(), 'yyyy-MM-dd'),
-          study_id: isUUID(updates.study_id) ? updates.study_id : null,
-          work_type: updates.work_type || 'Monitoring',
-          content: updates.content || '',
-          hours: updates.hours || 1.0,
-          needs_followup: updates.needs_followup || false,
+          date: updates.date || existing?.date || format(new Date(), 'yyyy-MM-dd'),
+          study_id: isUUID(nextStudyId) ? nextStudyId : null,
+          work_type: updates.work_type || existing?.work_type || 'Monitoring',
+          content: updates.content ?? existing?.content ?? '',
+          hours: updates.hours ?? existing?.hours ?? 1.0,
+          needs_followup: updates.needs_followup ?? existing?.needs_followup ?? false,
           next_action: updates.next_action ?? null,
           due_date: updates.due_date ?? null,
         }]).select('*, studies(name)').single();
         handleSupabaseError(error, '업무일지 수정(신규 삽입)');
-        if (data) updates.id = data.id;
+        if (data) localPatch.id = data.id;
       }
     }
-    setWorkLogs(prev => prev.map(w => w.id === id ? { ...w, ...updates } : w));
+    setWorkLogs(prev => prev.map(w => w.id === id ? { ...w, ...localPatch } : w));
+
+    // If follow-up was newly turned on during edit and no issue is linked yet, auto-create one
+    if (
+      existing &&
+      !existing.needs_followup &&
+      updates.needs_followup &&
+      updates.next_action &&
+      !issues.some(i => i.source_log_id === id || (localPatch.id && i.source_log_id === localPatch.id))
+    ) {
+      await addIssue({
+        study_id: nextStudyId,
+        title: `[Follow-up] ${updates.next_action}`,
+        description: `업무일지 자동 생성 (${updates.date || existing.date} ${updates.work_type || existing.work_type}): ${updates.content ?? existing.content}`,
+        category: updates.work_type || existing.work_type,
+        owner: '담당 CRA/PL',
+        due_date: updates.due_date || updates.date || existing.date,
+        status: '진행중',
+        discovered_date: updates.date || existing.date,
+        source_log_id: localPatch.id || id,
+      });
+    }
   };
 
   // Study CRUD
   const addStudy = async (studyData: Omit<Study, 'id' | 'created_at' | 'updated_at'>) => {
-    const newStudy: Study = {
+    const safeTotal = Math.max(0, Number(studyData.site_total) || 0);
+    const safeClosed = Math.min(safeTotal, Math.max(0, Number(studyData.site_closed) || 0));
+    const normalized = {
       ...studyData,
-      id: 's-' + Date.now(),
+      site_total: safeTotal,
+      site_closed: safeClosed,
+    };
+    const newStudy: Study = {
+      ...normalized,
+      id: createLocalId('s'),
       created_at: new Date().toISOString(),
     };
     if (isSupabaseConfigured && !isGuest && userId) {
       const { data, error } = await supabase.from('studies').insert([{
         user_id: userId,
-        ...studyData
+        name: normalized.name,
+        sponsor: normalized.sponsor || null,
+        phase: normalized.phase || null,
+        status: normalized.status,
+        site_total: normalized.site_total,
+        site_closed: normalized.site_closed,
       }]).select().single();
       handleSupabaseError(error, '과제 추가');
       if (data) newStudy.id = data.id;
@@ -755,29 +730,67 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
   };
 
   const updateStudy = async (id: string, updates: Partial<Study>) => {
+    const existing = studies.find(s => s.id === id);
+    const normalizedUpdates: Partial<Study> = { ...updates };
+
+    if (existing) {
+      const nextTotal = normalizedUpdates.site_total !== undefined
+        ? Math.max(0, Number(normalizedUpdates.site_total) || 0)
+        : existing.site_total;
+      const rawClosed = normalizedUpdates.site_closed !== undefined
+        ? Number(normalizedUpdates.site_closed) || 0
+        : existing.site_closed;
+      if (normalizedUpdates.site_total !== undefined) {
+        normalizedUpdates.site_total = nextTotal;
+      }
+      const clampedClosed = Math.min(nextTotal, Math.max(0, rawClosed));
+      if (normalizedUpdates.site_closed !== undefined || clampedClosed !== existing.site_closed) {
+        normalizedUpdates.site_closed = clampedClosed;
+      }
+    }
+
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      const { error } = await supabase.from('studies').update(updates).eq('id', id);
+      const dbUpdates: Record<string, unknown> = { ...normalizedUpdates };
+      if ('sponsor' in normalizedUpdates) dbUpdates.sponsor = normalizedUpdates.sponsor || null;
+      if ('phase' in normalizedUpdates) dbUpdates.phase = normalizedUpdates.phase || null;
+      const { error } = await supabase.from('studies').update(dbUpdates).eq('id', id);
       handleSupabaseError(error, '과제 수정');
     }
-    setStudies(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
+
+    setStudies(prev => prev.map(s => s.id === id ? { ...s, ...normalizedUpdates } : s));
+
+    // Propagate renamed study to embedded relation caches
+    if (normalizedUpdates.name) {
+      const updatedRel = { name: normalizedUpdates.name };
+      setWorkLogs(prev => prev.map(w => w.study_id === id ? { ...w, studies: updatedRel } : w));
+      setIssues(prev => prev.map(i => i.study_id === id ? { ...i, studies: updatedRel } : i));
+      setWaitingItems(prev => prev.map(wt => wt.study_id === id ? { ...wt, studies: updatedRel } : wt));
+    }
   };
 
   const deleteStudy = async (id: string) => {
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('studies').delete().eq('id', id);
+      const { error } = await supabase.from('studies').delete().eq('id', id);
+      handleSupabaseError(error, '과제 삭제');
     }
     setStudies(prev => prev.filter(s => s.id !== id));
+    setContacts(prev => prev.filter(c => c.study_id !== id));
+    setMilestones(prev => prev.filter(m => m.study_id !== id));
+    setWorkLogs(prev => prev.map(w => w.study_id === id ? { ...w, study_id: null, studies: null } : w));
+    setIssues(prev => prev.map(i => i.study_id === id ? { ...i, study_id: null, studies: null } : i));
+    setWaitingItems(prev => prev.map(wt => wt.study_id === id ? { ...wt, study_id: null, studies: null } : wt));
   };
 
   // Contacts
   const addContact = async (contactData: Omit<StudyContact, 'id'>) => {
-    const newContact: StudyContact = { ...contactData, id: 'c-' + Date.now() };
+    const newContact: StudyContact = { ...contactData, id: createLocalId('c') };
     if (isSupabaseConfigured && !isGuest && userId) {
       const insertData = {
         user_id: userId,
         study_id: isUUID(contactData.study_id) ? contactData.study_id : null,
         role: contactData.role,
         name: contactData.name,
+        org: contactData.org || null,
         email: contactData.email || null,
         phone: contactData.phone || null
       };
@@ -790,7 +803,8 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
   const deleteContact = async (id: string) => {
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('study_contacts').delete().eq('id', id);
+      const { error } = await supabase.from('study_contacts').delete().eq('id', id);
+      handleSupabaseError(error, '담당자 삭제');
     }
     setContacts(prev => prev.filter(c => c.id !== id));
   };
@@ -804,20 +818,25 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     const newDate = newDone ? format(new Date(), 'yyyy-MM-dd') : undefined;
 
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('study_milestones').update({ done: newDone, done_date: newDate }).eq('id', id);
+      const { error } = await supabase
+        .from('study_milestones')
+        .update({ done: newDone, done_date: newDate ?? null })
+        .eq('id', id);
+      handleSupabaseError(error, '마일스톤 상태 변경');
     }
 
     setMilestones(prev => prev.map(m => m.id === id ? { ...m, done: newDone, done_date: newDate } : m));
   };
 
   const addMilestone = async (m: Omit<StudyMilestone, 'id'>) => {
-    const newM: StudyMilestone = { ...m, id: 'm-' + Date.now() };
+    const newM: StudyMilestone = { ...m, id: createLocalId('m') };
     if (isSupabaseConfigured && !isGuest && userId) {
       const insertData = {
         user_id: userId,
         study_id: isUUID(m.study_id) ? m.study_id : null,
         title: m.title,
         done: m.done,
+        due_date: m.due_date || null,
         done_date: m.done_date || null,
         sort_order: m.sort_order || 0
       };
@@ -830,18 +849,24 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
   const deleteMilestone = async (id: string) => {
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('study_milestones').delete().eq('id', id);
+      const { error } = await supabase.from('study_milestones').delete().eq('id', id);
+      handleSupabaseError(error, '마일스톤 삭제');
     }
     setMilestones(prev => prev.filter(m => m.id !== id));
   };
 
   // Trainings
   const addTraining = async (t: Omit<Training, 'id' | 'created_at' | 'updated_at'>) => {
-    const newT: Training = { ...t, id: 't-' + Date.now() };
+    const newT: Training = { ...t, id: createLocalId('t') };
     if (isSupabaseConfigured && !isGuest && userId) {
       const { data, error } = await supabase.from('trainings').insert([{
         user_id: userId,
-        ...t
+        name: t.name,
+        status: t.status,
+        due_date: t.due_date || null,
+        link: t.link || null,
+        completed_date: t.completed_date || null,
+        certificate_file_url: t.certificate_file_url || null,
       }]).select().single();
       handleSupabaseError(error, '교육 추가');
       if (data) newT.id = data.id;
@@ -851,7 +876,14 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
   const updateTraining = async (id: string, updates: Partial<Training>) => {
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      const { error } = await supabase.from('trainings').update(updates).eq('id', id);
+      const dbUpdates: Record<string, unknown> = {};
+      if ('name' in updates) dbUpdates.name = updates.name;
+      if ('status' in updates) dbUpdates.status = updates.status;
+      if ('due_date' in updates) dbUpdates.due_date = updates.due_date || null;
+      if ('link' in updates) dbUpdates.link = updates.link || null;
+      if ('completed_date' in updates) dbUpdates.completed_date = updates.completed_date || null;
+      if ('certificate_file_url' in updates) dbUpdates.certificate_file_url = updates.certificate_file_url || null;
+      const { error } = await supabase.from('trainings').update(dbUpdates).eq('id', id);
       handleSupabaseError(error, '교육 수정');
     }
     setTrainings(prev => prev.map(t => t.id === id ? { ...t, ...updates } : t));
@@ -859,102 +891,28 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
   const deleteTraining = async (id: string) => {
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('trainings').delete().eq('id', id);
+      const { error } = await supabase.from('trainings').delete().eq('id', id);
+      handleSupabaseError(error, '교육 삭제');
     }
     setTrainings(prev => prev.filter(t => t.id !== id));
   };
 
-  // Issues
-  const addIssue = async (issueData: Omit<Issue, 'id' | 'created_at' | 'last_updated'>) => {
-    const newIssue: Issue = {
-      ...issueData,
-      id: 'i-' + Date.now(),
-      created_at: new Date().toISOString(),
-      last_updated: new Date().toISOString(),
-      studies: studies.find(s => s.id === issueData.study_id) ? { name: studies.find(s => s.id === issueData.study_id)!.name } : null
-    };
-
-    if (isSupabaseConfigured && !isGuest && userId) {
-      const { data, error } = await supabase.from('issues').insert([{
-        user_id: userId,
-        study_id: isUUID(issueData.study_id) ? issueData.study_id : null,
-        title: issueData.title,
-        description: issueData.description || null,
-        category: issueData.category || null,
-        owner: issueData.owner || null,
-        due_date: issueData.due_date || null,
-        status: issueData.status,
-        discovered_date: issueData.discovered_date || null,
-        related_files: issueData.related_files || null,
-        source_log_id: isUUID(issueData.source_log_id) ? issueData.source_log_id : null
-      }]).select('*, studies(name)').single();
-      handleSupabaseError(error, '이슈 추가');
-      if (data) newIssue.id = data.id;
-    }
-
-    setIssues(prev => [newIssue, ...prev]);
-  };
-
-  const updateIssue = async (id: string, updates: Partial<Issue>) => {
-    const patch = { ...updates, last_updated: new Date().toISOString() };
-    if (isSupabaseConfigured && !isGuest && userId) {
-      if (isUUID(id)) {
-        const { error } = await supabase.from('issues').update({
-          study_id: isUUID(patch.study_id) ? patch.study_id : undefined,
-          title: patch.title,
-          description: patch.description,
-          category: patch.category,
-          owner: patch.owner,
-          due_date: patch.due_date,
-          status: patch.status,
-          discovered_date: patch.discovered_date,
-          related_files: patch.related_files,
-          last_updated: patch.last_updated
-        }).eq('id', id);
-        handleSupabaseError(error, '이슈 수정(업데이트)');
-      } else {
-        // non-UUID legacy string: insert into Supabase
-        const { data, error } = await supabase.from('issues').insert([{
-          user_id: userId,
-          study_id: isUUID(patch.study_id) ? patch.study_id : null,
-          title: patch.title || '신규 이슈',
-          description: patch.description || null,
-          category: patch.category || null,
-          owner: patch.owner || null,
-          due_date: patch.due_date || null,
-          status: patch.status || '진행중',
-          discovered_date: patch.discovered_date || null,
-          related_files: patch.related_files || null,
-          source_log_id: isUUID(patch.source_log_id) ? patch.source_log_id : null
-        }]).select('*, studies(name)').single();
-        handleSupabaseError(error, '이슈 수정(신규 삽입)');
-        if (data) patch.id = data.id;
-      }
-    }
-    setIssues(prev => prev.map(i => i.id === id ? { ...i, ...patch } : i));
-  };
-
-  const deleteIssue = async (id: string) => {
-    if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('issues').delete().eq('id', id);
-    }
-    setIssues(prev => prev.filter(i => i.id !== id));
-  };
-
   // Waiting Items
   const addWaitingItem = async (item: Omit<WaitingItem, 'id' | 'created_at'>) => {
+    const normalizedStudyId = item.study_id || null;
     const newItem: WaitingItem = {
       ...item,
-      id: 'w-' + Date.now(),
+      study_id: normalizedStudyId,
+      id: createLocalId('w'),
       created_at: new Date().toISOString(),
-      studies: studies.find(s => s.id === item.study_id) ? { name: studies.find(s => s.id === item.study_id)!.name } : null
+      studies: resolveStudyRelation(normalizedStudyId),
     };
 
     if (isSupabaseConfigured && !isGuest && userId) {
       const { data, error } = await supabase.from('waiting_items').insert([{
         user_id: userId,
         issue_id: isUUID(item.issue_id) ? item.issue_id : null,
-        study_id: isUUID(item.study_id) ? item.study_id : null,
+        study_id: isUUID(normalizedStudyId) ? normalizedStudyId : null,
         title: item.title,
         waiting_on: item.waiting_on,
         created_date: item.created_date,
@@ -974,19 +932,244 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     const newResolved = !target.resolved;
 
     if (isSupabaseConfigured && !isGuest && isUUID(id)) {
-      await supabase.from('waiting_items').update({ resolved: newResolved }).eq('id', id);
+      const { error } = await supabase.from('waiting_items').update({ resolved: newResolved }).eq('id', id);
+      handleSupabaseError(error, '대기 항목 상태 변경');
     }
 
     setWaitingItems(prev => prev.map(w => w.id === id ? { ...w, resolved: newResolved } : w));
+
+    // Keep linked Issue's is_waiting_item flag synchronized with Waiting For resolution
+    if (target.issue_id) {
+      const nextIsWaiting = !newResolved;
+      const nextWaitingTarget = nextIsWaiting ? target.waiting_on : null;
+      if (isSupabaseConfigured && !isGuest && isUUID(target.issue_id)) {
+        await supabase.from('issues').update({
+          is_waiting_item: nextIsWaiting,
+          waiting_target: nextWaitingTarget,
+          last_updated: new Date().toISOString(),
+        }).eq('id', target.issue_id);
+      }
+      setIssues(prev =>
+        prev.map(i =>
+          i.id === target.issue_id
+            ? {
+                ...i,
+                is_waiting_item: nextIsWaiting,
+                waiting_target: nextIsWaiting ? (i.waiting_target || target.waiting_on) : undefined,
+                last_updated: new Date().toISOString(),
+              }
+            : i
+        )
+      );
+    }
+  };
+
+  // Issues (synchronized with Waiting Items)
+  const addIssue = async (issueData: Omit<Issue, 'id' | 'created_at' | 'last_updated'>) => {
+    const normalizedStudyId = issueData.study_id || null;
+    const isActiveWaiting = Boolean(issueData.is_waiting_item && issueData.status !== '해결');
+    const newIssue: Issue = {
+      ...issueData,
+      study_id: normalizedStudyId,
+      is_waiting_item: isActiveWaiting,
+      waiting_target: isActiveWaiting ? (issueData.waiting_target || '회신대기') : undefined,
+      id: createLocalId('i'),
+      created_at: new Date().toISOString(),
+      last_updated: new Date().toISOString(),
+      studies: resolveStudyRelation(normalizedStudyId),
+    };
+
+    if (isSupabaseConfigured && !isGuest && userId) {
+      const { data, error } = await supabase.from('issues').insert([{
+        user_id: userId,
+        study_id: isUUID(normalizedStudyId) ? normalizedStudyId : null,
+        title: issueData.title,
+        description: issueData.description || null,
+        category: issueData.category || null,
+        priority: issueData.priority || 'Medium',
+        owner: issueData.owner || null,
+        due_date: issueData.due_date || null,
+        status: issueData.status,
+        is_waiting_item: isActiveWaiting,
+        waiting_target: isActiveWaiting ? (issueData.waiting_target || '회신대기') : null,
+        discovered_date: issueData.discovered_date || null,
+        related_files: issueData.related_files || null,
+        source_log_id: isUUID(issueData.source_log_id) ? issueData.source_log_id : null
+      }]).select('*, studies(name)').single();
+      handleSupabaseError(error, '이슈 추가');
+      if (data) newIssue.id = data.id;
+    }
+
+    setIssues(prev => [newIssue, ...prev]);
+
+    if (isActiveWaiting) {
+      await addWaitingItem({
+        issue_id: newIssue.id,
+        study_id: normalizedStudyId,
+        title: newIssue.title,
+        waiting_on: newIssue.waiting_target || '회신대기',
+        created_date: format(new Date(), 'yyyy-MM-dd'),
+        resolved: false,
+      });
+    }
+  };
+
+  const updateIssue = async (id: string, updates: Partial<Issue>) => {
+    const existing = issues.find(i => i.id === id);
+    const hasStudyUpdate = 'study_id' in updates;
+    const nextStudyId = hasStudyUpdate ? (updates.study_id || null) : existing?.study_id ?? null;
+
+    const patch: Partial<Issue> = {
+      ...updates,
+      ...(hasStudyUpdate ? { study_id: nextStudyId, studies: resolveStudyRelation(nextStudyId) } : {}),
+      last_updated: new Date().toISOString(),
+    };
+
+    const nextStatus = patch.status ?? existing?.status ?? '진행중';
+    const nextIsWaiting = nextStatus === '해결'
+      ? false
+      : (patch.is_waiting_item ?? existing?.is_waiting_item ?? false);
+    const nextWaitingTarget = nextIsWaiting
+      ? (patch.waiting_target ?? existing?.waiting_target ?? '회신대기')
+      : undefined;
+
+    patch.is_waiting_item = nextIsWaiting;
+    patch.waiting_target = nextWaitingTarget;
+
+    if (isSupabaseConfigured && !isGuest && userId) {
+      if (isUUID(id)) {
+        const dbPayload: Record<string, unknown> = {
+          title: patch.title,
+          description: patch.description ?? null,
+          category: patch.category ?? null,
+          priority: patch.priority ?? existing?.priority ?? 'Medium',
+          owner: patch.owner ?? null,
+          due_date: patch.due_date ?? null,
+          status: patch.status,
+          is_waiting_item: nextIsWaiting,
+          waiting_target: nextWaitingTarget ?? null,
+          discovered_date: patch.discovered_date ?? null,
+          related_files: patch.related_files ?? null,
+          last_updated: patch.last_updated,
+        };
+        if (hasStudyUpdate) {
+          dbPayload.study_id = isUUID(nextStudyId) ? nextStudyId : null;
+        }
+        const { error } = await supabase.from('issues').update(dbPayload).eq('id', id);
+        handleSupabaseError(error, '이슈 수정(업데이트)');
+      } else {
+        // non-UUID legacy string: insert into Supabase
+        const { data, error } = await supabase.from('issues').insert([{
+          user_id: userId,
+          study_id: isUUID(nextStudyId) ? nextStudyId : null,
+          title: patch.title || existing?.title || '신규 이슈',
+          description: patch.description ?? existing?.description ?? null,
+          category: patch.category ?? existing?.category ?? null,
+          priority: patch.priority ?? existing?.priority ?? 'Medium',
+          owner: patch.owner ?? existing?.owner ?? null,
+          due_date: patch.due_date ?? existing?.due_date ?? null,
+          status: nextStatus,
+          is_waiting_item: nextIsWaiting,
+          waiting_target: nextWaitingTarget ?? null,
+          discovered_date: patch.discovered_date ?? existing?.discovered_date ?? null,
+          related_files: patch.related_files ?? existing?.related_files ?? null,
+          source_log_id: isUUID(patch.source_log_id ?? existing?.source_log_id)
+            ? (patch.source_log_id ?? existing?.source_log_id)
+            : null
+        }]).select('*, studies(name)').single();
+        handleSupabaseError(error, '이슈 수정(신규 삽입)');
+        if (data) patch.id = data.id;
+      }
+    }
+
+    const finalIssueId = patch.id || id;
+    const finalTitle = patch.title ?? existing?.title ?? '';
+    const finalStudyRel = resolveStudyRelation(nextStudyId);
+
+    setIssues(prev => prev.map(i => i.id === id ? { ...i, ...patch } : i));
+
+    // Synchronize linked WaitingItem(s)
+    const linkedWaiting = waitingItems.find(w => w.issue_id === id || w.issue_id === finalIssueId);
+    if (nextIsWaiting) {
+      if (linkedWaiting) {
+        if (isSupabaseConfigured && !isGuest && isUUID(linkedWaiting.id)) {
+          await supabase.from('waiting_items').update({
+            issue_id: isUUID(finalIssueId) ? finalIssueId : null,
+            study_id: isUUID(nextStudyId) ? nextStudyId : null,
+            title: finalTitle,
+            waiting_on: nextWaitingTarget || '회신대기',
+            resolved: false,
+          }).eq('id', linkedWaiting.id);
+        }
+        setWaitingItems(prev =>
+          prev.map(w =>
+            w.id === linkedWaiting.id
+              ? {
+                  ...w,
+                  issue_id: finalIssueId,
+                  study_id: nextStudyId,
+                  studies: finalStudyRel,
+                  title: finalTitle,
+                  waiting_on: nextWaitingTarget || '회신대기',
+                  resolved: false,
+                }
+              : w
+          )
+        );
+      } else {
+        await addWaitingItem({
+          issue_id: finalIssueId,
+          study_id: nextStudyId,
+          title: finalTitle,
+          waiting_on: nextWaitingTarget || '회신대기',
+          created_date: format(new Date(), 'yyyy-MM-dd'),
+          resolved: false,
+        });
+      }
+    } else if (linkedWaiting && !linkedWaiting.resolved) {
+      if (isSupabaseConfigured && !isGuest && isUUID(linkedWaiting.id)) {
+        await supabase.from('waiting_items').update({ resolved: true }).eq('id', linkedWaiting.id);
+      }
+      setWaitingItems(prev =>
+        prev.map(w => w.id === linkedWaiting.id ? { ...w, resolved: true } : w)
+      );
+    }
+  };
+
+  const deleteIssue = async (id: string) => {
+    const linkedWaitingIds = waitingItems.filter(w => w.issue_id === id).map(w => w.id);
+    if (isSupabaseConfigured && !isGuest) {
+      if (isUUID(id)) {
+        const { error } = await supabase.from('issues').delete().eq('id', id);
+        handleSupabaseError(error, '이슈 삭제');
+      }
+      for (const wid of linkedWaitingIds) {
+        if (isUUID(wid)) {
+          await supabase.from('waiting_items').delete().eq('id', wid);
+        }
+      }
+    }
+    setIssues(prev => prev.filter(i => i.id !== id));
+    if (linkedWaitingIds.length > 0) {
+      setWaitingItems(prev => prev.filter(w => w.issue_id !== id));
+    }
   };
 
   const getDashboardSummary = (): DashboardSummary => {
     const todayStr = format(new Date(), 'yyyy-MM-dd');
     const in3DaysStr = format(addDays(new Date(), 3), 'yyyy-MM-dd');
 
-    const dueTodayCount = issues.filter(i => i.status !== '해결' && i.due_date === todayStr).length;
-    const dueWithin3DaysCount = issues.filter(i => i.status !== '해결' && i.due_date && i.due_date > todayStr && i.due_date <= in3DaysStr).length;
-    const overdueCount = issues.filter(i => i.status !== '해결' && i.due_date && i.due_date < todayStr).length;
+    const dueTodayCount =
+      issues.filter(i => i.status !== '해결' && i.due_date === todayStr).length +
+      trainings.filter(t => t.status !== '완료' && t.due_date === todayStr).length;
+
+    const dueWithin3DaysCount =
+      issues.filter(i => i.status !== '해결' && i.due_date && i.due_date > todayStr && i.due_date <= in3DaysStr).length +
+      trainings.filter(t => t.status !== '완료' && t.due_date && t.due_date > todayStr && t.due_date <= in3DaysStr).length;
+
+    const overdueCount =
+      issues.filter(i => i.status !== '해결' && i.due_date && i.due_date < todayStr).length +
+      trainings.filter(t => t.status !== '완료' && t.due_date && t.due_date < todayStr).length;
 
     const trainingUpcomingCount = trainings.filter(t => t.status !== '완료').length;
     const waitingCount = waitingItems.filter(w => !w.resolved).length;
@@ -1046,6 +1229,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
   );
 };
 
+// oxlint-disable-next-line react/only-export-components
 export const useData = () => {
   const context = useContext(DataContext);
   if (!context) throw new Error('useData must be used within DataProvider');
