@@ -16,6 +16,8 @@ interface DataContextType {
   isOnline: boolean;
   isDemoMode: boolean;
   isSyncing: boolean;
+  lastSyncedAt: string | null;
+  hasPendingSync: boolean;
   resetDemoData: () => void;
   syncAllToSupabase: (silent?: boolean) => Promise<{ success: boolean; message: string }>;
   
@@ -85,13 +87,25 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
   const [waitingItems, setWaitingItems] = useState<WaitingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [hasPendingSync, setHasPendingSync] = useState(false);
+  const isSyncingRef = useRef(false);
+
+  const markSynced = useCallback(() => {
+    setLastSyncedAt(format(new Date(), 'HH:mm:ss'));
+    setHasPendingSync(false);
+  }, []);
 
   const handleSupabaseError = (error: any, actionDesc: string) => {
     if (error) {
       console.error(`${actionDesc} Supabase Error:`, error);
-      alert(`[서버 동기화 오류] ${actionDesc} 실패: ${error.message}\n데이터는 기기에 임시 저장되었습니다. 상단 '서버 저장' 버튼을 눌러 동기화해주세요.`);
+      setHasPendingSync(true);
       return true;
     }
+    markSynced();
     return false;
   };
 
@@ -157,6 +171,10 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       if (!silent) return { success: false, message: 'Supabase 로그인 상태가 아닙니다.' };
       return { success: false, message: '' };
     }
+    if (isSyncingRef.current) {
+      return { success: true, message: '이미 동기화가 진행 중입니다.' };
+    }
+    isSyncingRef.current = true;
     setIsSyncing(true);
     let successCount = 0;
     let failCount = 0;
@@ -396,6 +414,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         }
       }
 
+      isSyncingRef.current = false;
       setIsSyncing(false);
       
       if (failCount === 0) {
@@ -417,18 +436,22 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         if (tRes.data) setTrainings(tRes.data);
         if (iRes.data) setIssues(hydrateIssuesWithWaiting(iRes.data, loadedWaiting));
         if (wtRes.data) setWaitingItems(loadedWaiting);
+        markSynced();
       }
 
       if (failCount > 0) {
         console.error('syncAllToSupabase Error:', lastError);
-        if (!silent) return { success: false, message: `⚠️ ${failCount}건 저장 실패: ${lastError?.message || '알 수 없는 오류'} (다시 시도해주세요)` };
+        setHasPendingSync(true);
+        if (!silent) return { success: false, message: `⚠️ ${failCount}건 저장 실패: ${lastError?.message || '알 수 없는 오류'} (30초 후 자동 재시도)` };
         return { success: false, message: '' };
       }
-      if (!silent) return { success: true, message: `✅ 서버 저장 성공 (동기화 ${successCount}건 완료)` };
+      if (!silent) return { success: true, message: `✅ 서버 동기화 완료 (${successCount}건)` };
       return { success: true, message: '' };
 
     } catch (err: any) {
+      isSyncingRef.current = false;
       setIsSyncing(false);
+      setHasPendingSync(true);
       console.error('syncAllToSupabase Exception:', err);
       return { success: false, message: '저장 중 예기치 않은 예외 발생: ' + (err?.message || err) };
     }
@@ -486,9 +509,11 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         setTrainings(tRes.data || []);
         setIssues(hydrateIssuesWithWaiting(iRes.data || [], loadedWaiting));
         setWaitingItems(loadedWaiting);
+        markSynced();
 
       } catch (err) {
         console.warn('Supabase fetch failed, falling back to local data gracefully:', err);
+        setHasPendingSync(true);
         loadFromLocalOrMock(keys, true); // safeguard enabled
       }
       setLoading(false);
@@ -537,7 +562,42 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     }
 
     loadData();
-  }, [userId, isGuest, storagePrefix, loadMockData, hydrateIssuesWithWaiting]);
+  }, [userId, isGuest, storagePrefix, loadMockData, hydrateIssuesWithWaiting, markSynced]);
+
+  const hasUnsyncedLocalItems =
+    studies.some(s => !isUUID(s.id)) ||
+    contacts.some(c => !isUUID(c.id)) ||
+    milestones.some(m => !isUUID(m.id)) ||
+    workLogs.some(w => !isUUID(w.id)) ||
+    trainings.some(t => !isUUID(t.id)) ||
+    issues.some(i => !isUUID(i.id)) ||
+    waitingItems.some(wt => !isUUID(wt.id));
+
+  const syncRef = useRef(syncAllToSupabase);
+  const needsAutoSyncRef = useRef(false);
+
+  // 30초 간격 자동 서버 동기화 (실시간 CRUD 저장 + 미동기화 항목/오류 자동 복구)
+  useEffect(() => {
+    syncRef.current = syncAllToSupabase;
+    needsAutoSyncRef.current = hasPendingSync || hasUnsyncedLocalItems;
+  });
+
+  // Track browser online/offline state
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (!isGuest && isSupabaseConfigured && userId) {
+        syncRef.current(true);
+      }
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [isGuest, userId]);
 
   // Sync to localStorage (유저별 prefix로 저장)
   useEffect(() => {
@@ -553,19 +613,14 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     }
   }, [studies, contacts, milestones, workLogs, trainings, issues, waitingItems, loading, storagePrefix]);
 
-  const syncRef = useRef(syncAllToSupabase);
-
-  // 1시간 간격 자동 서버 동기화
-  useEffect(() => {
-    syncRef.current = syncAllToSupabase;
-  });
-
   useEffect(() => {
     if (isGuest || !isSupabaseConfigured || !userId) return;
     const interval = setInterval(() => {
-      console.log('--- 1시간 자동 서버 저장 실행 ---');
-      syncRef.current(true);
-    }, 3600000);
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      if (needsAutoSyncRef.current) {
+        syncRef.current(true);
+      }
+    }, 30000);
     return () => clearInterval(interval);
   }, [isGuest, userId]);
 
@@ -1197,9 +1252,11 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         issues,
         waitingItems,
         loading,
-        isOnline: true,
+        isOnline,
         isDemoMode: isGuest || !isSupabaseConfigured,
         isSyncing,
+        lastSyncedAt,
+        hasPendingSync: hasPendingSync || hasUnsyncedLocalItems,
         resetDemoData,
         syncAllToSupabase,
         addWorkLog,

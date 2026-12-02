@@ -1,18 +1,22 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { NAV_ITEMS } from './navItems';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
-import { LogOut, Stethoscope, Wifi, WifiOff, CloudUpload } from 'lucide-react';
+import { LogOut, Stethoscope, Wifi, WifiOff, CloudUpload, CheckCircle2, RefreshCw } from 'lucide-react';
 import { isSupabaseConfigured } from '../../lib/supabase';
 
 export const Sidebar: React.FC = () => {
   const { user, signOut, guestUser } = useAuth();
-  const { syncAllToSupabase, isSyncing } = useData();
+  const { syncAllToSupabase, isSyncing, isOnline, lastSyncedAt, hasPendingSync } = useData();
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   const handleSync = async () => {
     const res = await syncAllToSupabase();
-    alert(res.message);
+    if (res.message) {
+      setSyncNotice(res.message);
+      window.setTimeout(() => setSyncNotice(null), 4000);
+    }
   };
 
   return (
@@ -48,17 +52,59 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      {/* Manual Server Save / Sync Button for Logged in Google Users */}
+      {/* Auto-Sync Status & Optional Manual Sync Button for Logged in Google Users */}
       {user && !guestUser && isSupabaseConfigured && (
-        <div className="px-3 mb-4">
-          <button
-            onClick={handleSync}
-            disabled={isSyncing}
-            className="w-full px-3 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 transition duration-200 active:scale-[0.98] disabled:opacity-50"
-          >
-            <CloudUpload className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? '서버에 저장 중...' : '데이터 서버 저장 (Sync)'}</span>
-          </button>
+        <div className="px-3 mb-4 space-y-2">
+          <div className={`px-3 py-2 rounded-xl border text-[11px] space-y-1 ${
+            !isOnline
+              ? 'bg-rose-950/40 border-rose-800/60 text-rose-300'
+              : hasPendingSync
+                ? 'bg-amber-950/40 border-amber-800/60 text-amber-300'
+                : 'bg-slate-800/70 border-slate-700/70 text-slate-300'
+          }`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold flex items-center gap-1.5">
+                {isSyncing ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+                    <span>자동 동기화 중...</span>
+                  </>
+                ) : !isOnline ? (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5 text-rose-400" />
+                    <span>오프라인 (연결 시 자동 저장)</span>
+                  </>
+                ) : hasPendingSync ? (
+                  <>
+                    <CloudUpload className="w-3.5 h-3.5 text-amber-400" />
+                    <span>동기화 대기 (30초 자동)</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>자동 저장 켜짐 (실시간·30초)</span>
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span>{lastSyncedAt ? `최근 저장 ${lastSyncedAt}` : '변경 시 자동 저장'}</span>
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={isSyncing || !isOnline}
+                className="text-blue-400 hover:text-blue-300 font-semibold disabled:opacity-40 cursor-pointer"
+                title="지금 즉시 서버와 수동 동기화"
+              >
+                지금 동기화
+              </button>
+            </div>
+          </div>
+          {syncNotice && (
+            <p className="text-[11px] text-slate-300 px-2 truncate" title={syncNotice}>
+              {syncNotice}
+            </p>
+          )}
         </div>
       )}
 

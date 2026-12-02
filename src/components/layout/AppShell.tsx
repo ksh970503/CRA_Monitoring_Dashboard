@@ -1,20 +1,19 @@
 import React from 'react';
 import { Sidebar } from './Sidebar';
 import { BottomNav } from './BottomNav';
-import { Stethoscope, LogOut, RefreshCw, LogIn, Sparkles, CloudUpload } from 'lucide-react';
+import { Stethoscope, LogOut, RefreshCw, LogIn, Sparkles, CloudUpload, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { isSupabaseConfigured } from '../../lib/supabase';
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, signOut, guestUser } = useAuth();
-  const { isDemoMode, resetDemoData, syncAllToSupabase, isSyncing } = useData();
+  const { isDemoMode, resetDemoData, syncAllToSupabase, isSyncing, isOnline, hasPendingSync } = useData();
 
   const showDemoBanner = guestUser || isDemoMode || !user;
 
   const handleSync = async () => {
-    const res = await syncAllToSupabase();
-    alert(res.message);
+    await syncAllToSupabase(true);
   };
 
   return (
@@ -74,12 +73,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             {user && !guestUser && isSupabaseConfigured && (
               <button
                 onClick={handleSync}
-                disabled={isSyncing}
-                className="px-2.5 py-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs rounded-xl shadow flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50"
-                title="Supabase 서버에 데이터 저장"
+                disabled={isSyncing || !isOnline}
+                className={`px-2.5 py-1 font-semibold text-xs rounded-xl border flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50 ${
+                  hasPendingSync
+                    ? 'bg-amber-950/60 border-amber-700 text-amber-200'
+                    : 'bg-slate-800/90 border-slate-700 text-emerald-300'
+                }`}
+                title="실시간 저장 + 30초마다 자동 동기화 (클릭 시 즉시 동기화)"
               >
-                <CloudUpload className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>{isSyncing ? '저장 중...' : '서버 저장'}</span>
+                {isSyncing ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                ) : hasPendingSync ? (
+                  <CloudUpload className="w-3.5 h-3.5 text-amber-400" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                <span>{isSyncing ? '동기화 중...' : hasPendingSync ? '저장 대기' : '자동 저장'}</span>
               </button>
             )}
             <button
