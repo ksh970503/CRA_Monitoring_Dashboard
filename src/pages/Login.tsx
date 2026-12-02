@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   Heart,
   ShieldCheck,
@@ -15,17 +16,140 @@ import {
   ChevronUp
 } from 'lucide-react';
 
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: {
+            client_id: string;
+            callback: (response: { credential?: string }) => void;
+            nonce?: string;
+            use_fedcm_for_prompt?: boolean;
+            ux_mode?: 'popup' | 'redirect';
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: {
+              type?: 'standard' | 'icon';
+              theme?: 'outline' | 'filled_blue' | 'filled_black';
+              size?: 'large' | 'medium' | 'small';
+              text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+              shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+              logo_alignment?: 'left' | 'center';
+              width?: number;
+              locale?: string;
+            }
+          ) => void;
+        };
+      };
+    };
+  }
+}
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+
+async function createGoogleNonce(): Promise<{ raw: string; hashed: string } | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  const raw = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+  const encoded = new TextEncoder().encode(raw);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', encoded);
+  const hashed = Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return { raw, hashed };
+}
+
 export const Login: React.FC = () => {
-  const { user, guestUser, signInWithGoogle, enterAsGuest } = useAuth();
+  const { user, guestUser, signInWithGoogle, signInWithGoogleIdToken, enterAsGuest } = useAuth();
   const navigate = useNavigate();
   const [showPwaGuide, setShowPwaGuide] = useState(false);
   const [activeTab, setActiveTab] = useState<'ios' | 'android'>('ios');
+  const [gisReady, setGisReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
+  const nonceRef = useRef<string | undefined>(undefined);
+  const idTokenSignInRef = useRef(signInWithGoogleIdToken);
+
+  useEffect(() => {
+    idTokenSignInRef.current = signInWithGoogleIdToken;
+  });
 
   useEffect(() => {
     if (user || guestUser) {
       navigate('/', { replace: true });
     }
   }, [user, guestUser, navigate]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !GOOGLE_CLIENT_ID) return;
+
+    let cancelled = false;
+    let pollTimer: number | undefined;
+    let attempts = 0;
+
+    const initGoogleButton = async () => {
+      const gis = window.google?.accounts?.id;
+      const container = googleBtnRef.current;
+      if (!gis || !container) return false;
+
+      const noncePair = await createGoogleNonce();
+      if (cancelled) return true;
+      nonceRef.current = noncePair?.raw;
+
+      gis.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        nonce: noncePair?.hashed,
+        use_fedcm_for_prompt: true,
+        ux_mode: 'popup',
+        callback: async (response) => {
+          if (!response.credential) {
+            setAuthError('Google 인증 토큰을 받지 못했습니다. 다시 시도해 주세요.');
+            return;
+          }
+          setAuthError(null);
+          setSigningIn(true);
+          const { error } = await idTokenSignInRef.current(response.credential, nonceRef.current);
+          setSigningIn(false);
+          if (error) {
+            setAuthError(`Google 로그인 오류: ${error}`);
+          }
+        },
+      });
+
+      container.innerHTML = '';
+      const parentWidth = container.parentElement?.parentElement?.clientWidth || 320;
+      const width = Math.min(380, Math.max(240, parentWidth));
+      gis.renderButton(container, {
+        type: 'standard',
+        theme: 'filled_blue',
+        size: 'large',
+        text: 'signin_with',
+        shape: 'rectangular',
+        logo_alignment: 'left',
+        width,
+        locale: 'ko',
+      });
+      setGisReady(true);
+      return true;
+    };
+
+    const tryInit = async () => {
+      const ok = await initGoogleButton();
+      if (!ok && !cancelled && attempts < 25) {
+        attempts += 1;
+        pollTimer = window.setTimeout(tryInit, 200);
+      }
+    };
+
+    tryInit();
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) window.clearTimeout(pollTimer);
+    };
+  }, []);
 
   const handleGuestLogin = () => {
     enterAsGuest();
@@ -65,18 +189,33 @@ export const Login: React.FC = () => {
 
         {/* Auth Buttons */}
         <div className="space-y-3">
-          <button
-            onClick={signInWithGoogle}
-            className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-3 transition active:scale-[0.99]"
-          >
-            <svg className="w-5 h-5 bg-white rounded-full p-0.5" viewBox="0 0 24 24">
-              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
-              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.23v3.14C3.2 21.3 7.31 24 12 24z"/>
-              <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.59H1.23C.44 8.16 0 9.98 0 12s.44 3.84 1.23 5.41l4.05-3.14z"/>
-              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.2 2.7 1.23 6.59l4.05 3.14c.95-2.83 3.6-4.98 6.72-4.98z"/>
-            </svg>
-            <span>Google 계정으로 로그인</span>
-          </button>
+          {isSupabaseConfigured && GOOGLE_CLIENT_ID && (
+            <div className={gisReady ? 'flex justify-center' : 'hidden'}>
+              <div ref={googleBtnRef} className="w-full flex justify-center min-h-[44px]" />
+            </div>
+          )}
+
+          {(!isSupabaseConfigured || !GOOGLE_CLIENT_ID || !gisReady) && (
+            <button
+              onClick={signInWithGoogle}
+              disabled={signingIn}
+              className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold rounded-xl shadow-lg shadow-blue-600/30 flex items-center justify-center gap-3 transition active:scale-[0.99]"
+            >
+              <svg className="w-5 h-5 bg-white rounded-full p-0.5" viewBox="0 0 24 24">
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.23v3.14C3.2 21.3 7.31 24 12 24z"/>
+                <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.59H1.23C.44 8.16 0 9.98 0 12s.44 3.84 1.23 5.41l4.05-3.14z"/>
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.2 2.7 1.23 6.59l4.05 3.14c.95-2.83 3.6-4.98 6.72-4.98z"/>
+              </svg>
+              <span>{signingIn ? '로그인 처리 중...' : 'Google 계정으로 로그인'}</span>
+            </button>
+          )}
+
+          {authError && (
+            <p className="text-xs text-rose-300 bg-rose-950/50 border border-rose-800/60 rounded-xl px-3 py-2 text-center">
+              {authError}
+            </p>
+          )}
 
           <button
             onClick={handleGuestLogin}

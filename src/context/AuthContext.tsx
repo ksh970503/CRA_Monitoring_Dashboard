@@ -7,6 +7,7 @@ interface AuthContextType {
   guestUser: boolean;
   loading: boolean;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleIdToken: (token: string, nonce?: string) => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
   enterAsGuest: () => void;
 }
@@ -65,6 +66,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('cra_guest_session', 'true');
   };
 
+  const signInWithGoogleIdToken = async (token: string, nonce?: string): Promise<{ error?: string }> => {
+    if (!isSupabaseConfigured) {
+      enterAsGuest();
+      return {};
+    }
+    const { error } = await supabase.auth.signInWithIdToken({
+      provider: 'google',
+      token,
+      ...(nonce ? { nonce } : {}),
+    });
+    if (error) {
+      console.error('Google ID Token Sign In Error:', error.message);
+      return { error: error.message };
+    }
+    return {};
+  };
+
   const signOut = async () => {
     if (isSupabaseConfigured) {
       await supabase.auth.signOut();
@@ -81,6 +99,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         guestUser,
         loading,
         signInWithGoogle,
+        signInWithGoogleIdToken,
         signOut,
         enterAsGuest,
       }}
