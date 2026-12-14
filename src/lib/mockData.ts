@@ -89,6 +89,18 @@ export const MOCK_WORK_LOGS: WorkLog[] = [
     needs_followup: false,
     created_at: yesterday,
   },
+  {
+    id: 'wl-4',
+    date: in2Days,
+    study_id: 's-1',
+    work_type: 'Monitoring',
+    content: '아산병원 정기 모니터링 방문 및 ISF 점검 예정',
+    hours: 4.0,
+    needs_followup: false,
+    is_planned: true,
+    created_at: today,
+    studies: { name: 'ONCO-2024-III (위암 3상)' },
+  },
 ];
 
 export const MOCK_TRAININGS: Training[] = [

@@ -11,9 +11,12 @@ import {
   Filter,
   Pencil,
   X,
-  Save
+  Save,
+  CalendarClock,
+  Check,
+  CheckCircle2
 } from 'lucide-react';
-import { format } from 'date-fns';
+import { format, differenceInCalendarDays, parseISO } from 'date-fns';
 import {
   BarChart,
   Bar,
@@ -45,16 +48,22 @@ function emptyForm(todayStr: string) {
 }
 
 export const WorkLogPage: React.FC = () => {
-  const { workLogs, studies, addWorkLog, updateWorkLog, deleteWorkLog } = useData();
+  const { workLogs, studies, addWorkLog, updateWorkLog, completePlannedWorkLog, deleteWorkLog } = useData();
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
   const [form, setForm] = useState(emptyForm(todayStr));
 
   // 수정 모드
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [movedToast, setMovedToast] = useState<string | null>(null);
 
   // Month filter state (default current YYYY-MM)
   const [selectedMonth, setSelectedMonth] = useState(format(new Date(), 'yyyy-MM'));
+
+  const showToast = (msg: string) => {
+    setMovedToast(msg);
+    window.setTimeout(() => setMovedToast(null), 3500);
+  };
 
   // ---- 폼 헬퍼 ----
   const setField = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
@@ -81,6 +90,12 @@ export const WorkLogPage: React.FC = () => {
     setForm(emptyForm(todayStr));
   };
 
+  const editingTarget = editingId ? workLogs.find(w => w.id === editingId) : null;
+  const isFutureDate = form.date > todayStr;
+  const willSaveAsPlan = editingId
+    ? (isFutureDate || Boolean(editingTarget?.is_planned))
+    : isFutureDate;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.content.trim()) return;
@@ -89,32 +104,86 @@ export const WorkLogPage: React.FC = () => {
       date: form.date,
       study_id: form.studyId || null,
       work_type: form.workType,
-      content: form.content,
-      hours: Number(form.hours),
+      content: form.content.trim(),
+      hours: Number(form.hours) || 1,
       needs_followup: form.needsFollowup,
-      next_action: form.needsFollowup ? form.nextAction : undefined,
+      next_action: form.needsFollowup ? form.nextAction.trim() : undefined,
       due_date: form.needsFollowup ? form.dueDate : undefined,
+      is_planned: willSaveAsPlan,
     };
 
     if (editingId) {
       await updateWorkLog(editingId, payload);
       setEditingId(null);
+      if (!editingTarget?.is_planned && willSaveAsPlan) {
+        showToast('미래 날짜로 변경되어 업무 계획으로 이동했습니다.');
+      }
     } else {
       await addWorkLog(payload);
+      if (willSaveAsPlan) {
+        showToast('업무 계획에 등록되었습니다. 완료 시 체크하면 업무일지로 이동합니다.');
+      }
     }
     setForm(emptyForm(todayStr));
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('이 업무일지를 삭제하시겠습니까?')) return;
+  const handleCompletePlan = async (plan: WorkLog) => {
+    await completePlannedWorkLog(plan.id);
+    const recordedDate = plan.date > todayStr ? todayStr : plan.date;
+    setSelectedMonth(recordedDate.slice(0, 7));
+    showToast(
+      plan.date > todayStr
+        ? `완료 처리되어 오늘(${todayStr}) 업무일지로 이동했습니다.`
+        : `완료 처리되어 ${recordedDate} 업무일지로 이동했습니다.`
+    );
+  };
+
+  const handleDelete = async (id: string, isPlan: boolean = false) => {
+    if (!window.confirm(isPlan ? '이 업무 계획을 삭제하시겠습니까?' : '이 업무일지를 삭제하시겠습니까?')) return;
+    if (editingId === id) cancelEdit();
     await deleteWorkLog(id);
   };
 
-  // Filter logs by selected month
+  // Planned work items (all uncompleted plans, sorted by soonest date first)
+  const plannedLogs = useMemo(
+    () =>
+      workLogs
+        .filter(log => Boolean(log.is_planned))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [workLogs]
+  );
+
+  // Filter completed logs by selected month (sorted newest first)
   const filteredLogs = useMemo(
-    () => workLogs.filter(log => log.date.startsWith(selectedMonth)),
+    () =>
+      workLogs
+        .filter(log => !log.is_planned && log.date.startsWith(selectedMonth))
+        .sort((a, b) => b.date.localeCompare(a.date)),
     [workLogs, selectedMonth]
   );
+
+  const getPlanDdayBadge = (planDate: string) => {
+    const diff = differenceInCalendarDays(parseISO(planDate), parseISO(todayStr));
+    if (diff < 0) {
+      return (
+        <span className="px-2 py-0.5 rounded-md bg-rose-950/70 text-rose-300 border border-rose-800/60 text-[10px] font-bold font-mono">
+          D+{Math.abs(diff)} 지연
+        </span>
+      );
+    }
+    if (diff === 0) {
+      return (
+        <span className="px-2 py-0.5 rounded-md bg-amber-950/70 text-amber-300 border border-amber-800/60 text-[10px] font-bold">
+          오늘 예정
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded-md bg-indigo-950/70 text-indigo-300 border border-indigo-800/60 text-[10px] font-bold font-mono">
+        D-{diff}
+      </span>
+    );
+  };
 
   // Aggregate monthly hours by WorkType for Recharts
   const chartData = useMemo(() => {
@@ -156,16 +225,28 @@ export const WorkLogPage: React.FC = () => {
         </button>
       </div>
 
+      {/* Toast Notice */}
+      {movedToast && (
+        <div className="p-3.5 rounded-2xl bg-emerald-950/70 border border-emerald-700/70 text-emerald-200 text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-lg">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{movedToast}</span>
+        </div>
+      )}
+
       {/* Work Log Entry / Edit Form Card */}
       <div className={`border rounded-3xl p-4 sm:p-6 shadow-xl space-y-5 backdrop-blur-sm card-spring ${
         isEditing
           ? 'bg-amber-950/20 border-amber-700/60'
-          : 'bg-slate-900/90 border-slate-800'
+          : willSaveAsPlan
+            ? 'bg-indigo-950/25 border-indigo-700/60'
+            : 'bg-slate-900/90 border-slate-800'
       }`}>
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             {isEditing ? (
-              <><Pencil className="w-5 h-5 text-amber-400" /> 업무일지 수정 중</>
+              <><Pencil className="w-5 h-5 text-amber-400" /> {editingTarget?.is_planned ? '업무 계획 수정 중' : '업무일지 수정 중'}</>
+            ) : willSaveAsPlan ? (
+              <><CalendarClock className="w-5 h-5 text-indigo-400" /> 새 업무 계획 작성</>
             ) : (
               <><Plus className="w-5 h-5 text-blue-400" /> 새 업무일지 작성</>
             )}
@@ -188,7 +269,9 @@ export const WorkLogPage: React.FC = () => {
                 type="date"
                 value={form.date}
                 onChange={e => setField('date', e.target.value)}
-                className="w-full h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-blue-500"
+                className={`w-full h-[42px] bg-slate-950 border rounded-xl px-3.5 text-sm text-white focus:outline-none ${
+                  isFutureDate ? 'border-indigo-500 focus:border-indigo-400' : 'border-slate-700 focus:border-blue-500'
+                }`}
                 required
               />
             </div>
@@ -206,7 +289,9 @@ export const WorkLogPage: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1">소요시간 (시간)</label>
+              <label className="block text-xs font-semibold text-slate-400 mb-1">
+                {willSaveAsPlan ? '예상 소요시간 (시간)' : '소요시간 (시간)'}
+              </label>
               <input
                 type="number"
                 step="0.5"
@@ -220,6 +305,15 @@ export const WorkLogPage: React.FC = () => {
             </div>
           </div>
 
+          {isFutureDate && (
+            <div className="p-3 rounded-2xl bg-indigo-950/60 border border-indigo-700/60 text-xs text-indigo-200 flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-indigo-400 shrink-0" />
+              <span>
+                미래 날짜(<strong>{form.date}</strong>)가 선택되어 <strong>업무 계획</strong>으로 등록됩니다. 나중에 체크박스를 체크하면 업무일지로 이동합니다.
+              </span>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-400 mb-1.5">업무 유형</label>
             <div className="flex flex-wrap gap-1.5">
@@ -230,7 +324,9 @@ export const WorkLogPage: React.FC = () => {
                   onClick={() => setField('workType', type)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-150 active:scale-95 ${
                     form.workType === type
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                      ? willSaveAsPlan
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                        : 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
                       : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
                   }`}
                 >
@@ -241,11 +337,17 @@ export const WorkLogPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-400 mb-1">오늘 한 일 내용</label>
+            <label className="block text-xs font-semibold text-slate-400 mb-1">
+              {willSaveAsPlan ? '예정된 업무 내용' : '오늘 한 일 내용'}
+            </label>
             <textarea
               value={form.content}
               onChange={e => setField('content', e.target.value)}
-              placeholder="예: 서울대병원 Site Visit & SDV 진행, SAE 보고서 2건 검토..."
+              placeholder={
+                willSaveAsPlan
+                  ? '예: 서울대병원 정기 모니터링 방문 및 ISF 점검 예정...'
+                  : '예: 서울대병원 Site Visit & SDV 진행, SAE 보고서 2건 검토...'
+              }
               rows={3}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"
               required
@@ -262,7 +364,7 @@ export const WorkLogPage: React.FC = () => {
                 className="w-4 h-4 rounded bg-slate-900 border-slate-600 text-blue-600 focus:ring-blue-500"
               />
               <span className="text-sm font-bold text-amber-400 flex items-center gap-1.5">
-                <AlertCircle className="w-4 h-4" /> Follow-up 필요 (Check 시 Issue 자동 등록)
+                <AlertCircle className="w-4 h-4" /> Follow-up 필요 ({willSaveAsPlan ? '완료 체크 시 Issue 자동 등록' : 'Check 시 Issue 자동 등록'})
               </span>
             </label>
 
@@ -299,13 +401,107 @@ export const WorkLogPage: React.FC = () => {
               className={`w-full sm:w-auto px-6 py-3 font-bold text-sm rounded-xl shadow-lg transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] flex items-center gap-2 justify-center ${
                 isEditing
                   ? 'bg-amber-600 hover:bg-amber-500 text-white shadow-amber-600/30'
-                  : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/30'
+                  : willSaveAsPlan
+                    ? 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/30'
+                    : 'bg-blue-600 hover:bg-blue-500 text-white shadow-blue-600/30'
               }`}
             >
-              {isEditing ? <><Save className="w-4 h-4" /> 수정 저장</> : '업무일지 저장'}
+              {isEditing ? (
+                <><Save className="w-4 h-4" /> 수정 저장</>
+              ) : willSaveAsPlan ? (
+                <><CalendarClock className="w-4 h-4" /> 업무 계획 저장</>
+              ) : (
+                '업무일지 저장'
+              )}
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Planned Work (업무 계획) Section */}
+      <div className="bg-slate-900/90 border border-indigo-900/60 rounded-3xl p-4 sm:p-6 shadow-xl space-y-4 backdrop-blur-sm card-spring">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div className="flex items-center gap-2.5">
+            <CalendarClock className="w-5 h-5 text-indigo-400" />
+            <h2 className="text-base font-bold text-white">업무 계획 ({plannedLogs.length}건)</h2>
+          </div>
+          <span className="text-xs text-slate-400">
+            체크박스를 체크하면 완료되어 <strong className="text-blue-300">업무일지</strong>로 자동 이동합니다
+          </span>
+        </div>
+
+        {plannedLogs.length === 0 ? (
+          <div className="p-6 text-center text-slate-500 bg-slate-950/40 rounded-2xl text-xs">
+            예정된 업무 계획이 없습니다. 위 작성 폼에서 미래 날짜를 선택해 저장해 보세요.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {plannedLogs.map(plan => (
+              <div
+                key={plan.id}
+                className={`p-4 border rounded-2xl flex items-start justify-between gap-3 card-spring ${
+                  editingId === plan.id
+                    ? 'bg-amber-950/20 border-amber-700/60'
+                    : 'bg-indigo-950/20 border-indigo-800/40 hover:border-indigo-600/60'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => handleCompletePlan(plan)}
+                    className="mt-0.5 w-6 h-6 rounded-lg border-2 border-indigo-400/70 bg-slate-950 hover:bg-emerald-600 hover:border-emerald-500 text-transparent hover:text-white flex items-center justify-center transition-all shrink-0 cursor-pointer active:scale-90"
+                    title="완료 체크하여 업무일지로 이동"
+                    aria-label={`${plan.content} 완료 체크`}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  </button>
+
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {getPlanDdayBadge(plan.date)}
+                      <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600/30 text-indigo-300 font-bold text-xs">
+                        {plan.work_type}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-400">{plan.studies?.name || '공통'}</span>
+                      <span className="text-xs font-mono text-slate-400">• 예정일 {plan.date}</span>
+                      <span className="text-xs font-bold text-slate-300">예상 {plan.hours}시간</span>
+                    </div>
+                    <p className="text-xs sm:text-sm font-medium text-white">{plan.content}</p>
+                    {plan.needs_followup && (
+                      <div className="text-xs text-amber-300 bg-amber-950/40 px-3 py-1 rounded-xl border border-amber-800/40 inline-flex items-center gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        <span>완료 시 Follow-up: {plan.next_action} (Due: {plan.due_date})</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => editingId === plan.id ? cancelEdit() : openEdit(plan)}
+                    className={`p-2 rounded-xl transition active:scale-90 ${
+                      editingId === plan.id
+                        ? 'text-amber-400 bg-amber-950/30 hover:bg-amber-900/50'
+                        : 'text-slate-500 hover:text-blue-400 hover:bg-slate-800'
+                    }`}
+                    title={editingId === plan.id ? '수정 취소' : '수정'}
+                  >
+                    {editingId === plan.id ? <X className="w-4 h-4" /> : <Pencil className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(plan.id, true)}
+                    className="p-2 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-xl transition active:scale-90"
+                    title="삭제"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Monthly Summary & Bar Chart */}

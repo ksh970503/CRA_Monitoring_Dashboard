@@ -24,6 +24,7 @@ interface DataContextType {
   // Handlers
   addWorkLog: (log: Omit<WorkLog, 'id' | 'created_at'>) => Promise<void>;
   updateWorkLog: (id: string, updates: Partial<WorkLog>) => Promise<void>;
+  completePlannedWorkLog: (id: string) => Promise<void>;
   deleteWorkLog: (id: string) => Promise<void>;
   
   addStudy: (study: Omit<Study, 'id' | 'created_at' | 'updated_at'>) => Promise<Study>;
@@ -293,7 +294,8 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             hours: w.hours,
             needs_followup: w.needs_followup,
             next_action: w.next_action || null,
-            due_date: w.due_date || null
+            due_date: w.due_date || null,
+            is_planned: Boolean(w.is_planned)
           });
           recordResult(error);
         } else {
@@ -306,7 +308,8 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
             hours: w.hours,
             needs_followup: w.needs_followup,
             next_action: w.next_action || null,
-            due_date: w.due_date || null
+            due_date: w.due_date || null,
+            is_planned: Boolean(w.is_planned)
           }]);
           recordResult(error);
         }
@@ -630,13 +633,16 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     return found ? { name: found.name } : null;
   };
 
-  // WorkLog Add + Auto Issue creation
+  // WorkLog Add + Auto Issue creation (future dates automatically become planned work items)
   const addWorkLog = async (logData: Omit<WorkLog, 'id' | 'created_at'>) => {
     const timestamp = Date.now();
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
     const normalizedStudyId = logData.study_id || null;
+    const isPlanned = logData.is_planned ?? (logData.date > todayStr);
     const newLog: WorkLog = {
       ...logData,
       study_id: normalizedStudyId,
+      is_planned: isPlanned,
       id: createLocalId('wl'),
       created_at: new Date(timestamp).toISOString(),
       studies: resolveStudyRelation(normalizedStudyId),
@@ -652,10 +658,11 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         hours: logData.hours,
         needs_followup: logData.needs_followup,
         next_action: logData.next_action || null,
-        due_date: logData.due_date || null
+        due_date: logData.due_date || null,
+        is_planned: isPlanned,
       }]).select('*, studies(name)').single();
       
-      handleSupabaseError(error, '업무일지 추가');
+      handleSupabaseError(error, isPlanned ? '업무 계획 추가' : '업무일지 추가');
       if (!error && data) {
         newLog.id = data.id;
       }
@@ -663,8 +670,9 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
     setWorkLogs(prev => [newLog, ...prev]);
 
-    // Requirements: If Follow-up = Yes, automatically create an Issue (preserving study_id in local/demo mode too!)
-    if (logData.needs_followup && logData.next_action) {
+    // Requirements: If completed WorkLog has Follow-up = Yes, automatically create an Issue.
+    // (For planned items, the Follow-up Issue is created once the user checks it off as completed.)
+    if (!isPlanned && logData.needs_followup && logData.next_action) {
       await addIssue({
         study_id: normalizedStudyId,
         title: `[Follow-up] ${logData.next_action}`,
@@ -691,6 +699,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     const existing = workLogs.find(w => w.id === id);
     const hasStudyUpdate = 'study_id' in updates;
     const nextStudyId = hasStudyUpdate ? (updates.study_id || null) : existing?.study_id ?? null;
+    const nextIsPlanned = 'is_planned' in updates ? Boolean(updates.is_planned) : Boolean(existing?.is_planned);
     const localPatch: Partial<WorkLog> = {
       ...updates,
       ...(hasStudyUpdate ? { study_id: nextStudyId, studies: resolveStudyRelation(nextStudyId) } : {}),
@@ -698,18 +707,16 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
     if (isSupabaseConfigured && !isGuest && userId) {
       if (isUUID(id)) {
-        const dbPayload: Record<string, unknown> = {
-          date: updates.date,
-          work_type: updates.work_type,
-          content: updates.content,
-          hours: updates.hours,
-          needs_followup: updates.needs_followup,
-          next_action: updates.next_action ?? null,
-          due_date: updates.due_date ?? null,
-        };
-        if (hasStudyUpdate) {
-          dbPayload.study_id = isUUID(nextStudyId) ? nextStudyId : null;
-        }
+        const dbPayload: Record<string, unknown> = {};
+        if ('date' in updates) dbPayload.date = updates.date;
+        if (hasStudyUpdate) dbPayload.study_id = isUUID(nextStudyId) ? nextStudyId : null;
+        if ('work_type' in updates) dbPayload.work_type = updates.work_type;
+        if ('content' in updates) dbPayload.content = updates.content;
+        if ('hours' in updates) dbPayload.hours = updates.hours;
+        if ('needs_followup' in updates) dbPayload.needs_followup = updates.needs_followup;
+        if ('next_action' in updates) dbPayload.next_action = updates.next_action || null;
+        if ('due_date' in updates) dbPayload.due_date = updates.due_date || null;
+        if ('is_planned' in updates) dbPayload.is_planned = nextIsPlanned;
         const { error } = await supabase.from('work_logs').update(dbPayload).eq('id', id);
         handleSupabaseError(error, '업무일지 수정(업데이트)');
       } else {
@@ -722,8 +729,9 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
           content: updates.content ?? existing?.content ?? '',
           hours: updates.hours ?? existing?.hours ?? 1.0,
           needs_followup: updates.needs_followup ?? existing?.needs_followup ?? false,
-          next_action: updates.next_action ?? null,
-          due_date: updates.due_date ?? null,
+          next_action: ('next_action' in updates ? updates.next_action : existing?.next_action) ?? null,
+          due_date: ('due_date' in updates ? updates.due_date : existing?.due_date) ?? null,
+          is_planned: nextIsPlanned,
         }]).select('*, studies(name)').single();
         handleSupabaseError(error, '업무일지 수정(신규 삽입)');
         if (data) localPatch.id = data.id;
@@ -731,9 +739,10 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     }
     setWorkLogs(prev => prev.map(w => w.id === id ? { ...w, ...localPatch } : w));
 
-    // If follow-up was newly turned on during edit and no issue is linked yet, auto-create one
+    // If follow-up was newly turned on during edit (on a completed log) and no issue is linked yet, auto-create one
     if (
       existing &&
+      !nextIsPlanned &&
       !existing.needs_followup &&
       updates.needs_followup &&
       updates.next_action &&
@@ -749,6 +758,41 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         status: '진행중',
         discovered_date: updates.date || existing.date,
         source_log_id: localPatch.id || id,
+      });
+    }
+  };
+
+  // Check off a Planned Work item and move it into completed WorkLog
+  const completePlannedWorkLog = async (id: string) => {
+    const target = workLogs.find(w => w.id === id);
+    if (!target || !target.is_planned) return;
+
+    const todayStr = format(new Date(), 'yyyy-MM-dd');
+    // If completed ahead of its future planned date, record it under today's date;
+    // if completing on/after the planned date, preserve the planned date.
+    const completedDate = target.date > todayStr ? todayStr : target.date;
+
+    await updateWorkLog(id, {
+      is_planned: false,
+      date: completedDate,
+    });
+
+    // If the planned item had Follow-up checked, auto-create the Follow-up Issue now if not already linked
+    if (
+      target.needs_followup &&
+      target.next_action &&
+      !issues.some(i => i.source_log_id === id)
+    ) {
+      await addIssue({
+        study_id: target.study_id || null,
+        title: `[Follow-up] ${target.next_action}`,
+        description: `업무 계획 완료 자동 생성 (${completedDate} ${target.work_type}): ${target.content}`,
+        category: target.work_type,
+        owner: '담당 CRA/PL',
+        due_date: target.due_date || completedDate,
+        status: '진행중',
+        discovered_date: completedDate,
+        source_log_id: id,
       });
     }
   };
@@ -1229,7 +1273,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     const trainingUpcomingCount = trainings.filter(t => t.status !== '완료').length;
     const waitingCount = waitingItems.filter(w => !w.resolved).length;
 
-    const todayWorkLogs = workLogs.filter(w => w.date === todayStr);
+    const todayWorkLogs = workLogs.filter(w => w.date === todayStr && !w.is_planned);
 
     return {
       dueTodayCount,
@@ -1261,6 +1305,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         syncAllToSupabase,
         addWorkLog,
         updateWorkLog,
+        completePlannedWorkLog,
         deleteWorkLog,
         addStudy,
         updateStudy,

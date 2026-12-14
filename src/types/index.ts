@@ -60,6 +60,7 @@ export interface WorkLog {
   needs_followup: boolean;
   next_action?: string;
   due_date?: string;
+  is_planned?: boolean;
   created_at?: string;
   studies?: { name: string } | null;
 }

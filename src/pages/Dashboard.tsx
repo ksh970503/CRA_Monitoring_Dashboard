@@ -10,14 +10,16 @@ import {
   ChevronRight,
   AlertCircle,
   Sparkles,
-  Layers
+  Layers,
+  CalendarClock,
+  Check
 } from 'lucide-react';
 import { format, addDays } from 'date-fns';
 import { Link, useNavigate } from 'react-router-dom';
 
 export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
-  const { issues, trainings, waitingItems, getDashboardSummary, toggleWaitingResolved } = useData();
+  const { issues, trainings, waitingItems, workLogs, getDashboardSummary, toggleWaitingResolved, completePlannedWorkLog } = useData();
   const [isQuickLogOpen, setIsQuickLogOpen] = useState(false);
   const [activeMobileCardIndex, setActiveMobileCardIndex] = useState(0);
 
@@ -43,6 +45,9 @@ export const Dashboard: React.FC = () => {
 
   const activeIssues = issues.filter(i => i.status !== '해결');
   const unresolvedWaiting = waitingItems.filter(w => !w.resolved);
+  const plannedWorkLogs = workLogs
+    .filter(w => Boolean(w.is_planned))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const cardsData = [
     {
@@ -434,6 +439,57 @@ export const Dashboard: React.FC = () => {
         </div>
 
       </div>
+
+      {/* Planned Work Quick Checklist (shown when planned items exist) */}
+      {plannedWorkLogs.length > 0 && (
+        <div className="bg-slate-900/90 border border-indigo-900/60 rounded-3xl p-4 sm:p-5 space-y-3.5 backdrop-blur-sm card-spring">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-indigo-400" />
+              업무 계획 ({plannedWorkLogs.length})
+            </h2>
+            <Link to="/worklog" className="text-xs text-indigo-400 hover:text-indigo-300 hover:underline flex items-center gap-1 font-medium active:scale-95 transition">
+              업무일지/계획 관리 <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {plannedWorkLogs.slice(0, 4).map(plan => (
+              <div
+                key={plan.id}
+                className="p-3.5 bg-indigo-950/20 border border-indigo-800/40 rounded-2xl flex items-center justify-between gap-3 card-spring"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => completePlannedWorkLog(plan.id)}
+                    className="w-6 h-6 rounded-lg border-2 border-indigo-400/70 bg-slate-950 hover:bg-emerald-600 hover:border-emerald-500 text-transparent hover:text-white flex items-center justify-center transition-all shrink-0 cursor-pointer active:scale-90"
+                    title="완료 체크하여 업무일지로 이동"
+                    aria-label={`${plan.content} 완료 체크`}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  </button>
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-600/30 text-indigo-300 font-bold">{plan.work_type}</span>
+                      <span className="text-slate-400 truncate">{plan.studies?.name || '공통'}</span>
+                    </div>
+                    <p className="text-xs sm:text-sm font-semibold text-white truncate">{plan.content}</p>
+                  </div>
+                </div>
+                <span className={`text-xs font-mono font-semibold shrink-0 ${
+                  plan.date < todayStr
+                    ? 'text-rose-400'
+                    : plan.date === todayStr
+                      ? 'text-amber-300'
+                      : 'text-indigo-300'
+                }`}>
+                  {plan.date === todayStr ? '오늘' : plan.date}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 📱 MOBILE FLOATING ACTION BUTTON (FAB for Quick Work Log Entry) */}
       <button

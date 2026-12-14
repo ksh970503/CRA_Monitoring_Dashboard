@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS public.study_milestones (
   sort_order  INTEGER DEFAULT 0
 );
 
--- 4. work_logs: 업무일지
+-- 4. work_logs: 업무일지 (is_planned = true 인 경우 업무 계획)
 CREATE TABLE IF NOT EXISTS public.work_logs (
   id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id        UUID REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS public.work_logs (
   needs_followup BOOLEAN DEFAULT FALSE,
   next_action    TEXT,
   due_date       DATE,
+  is_planned     BOOLEAN NOT NULL DEFAULT FALSE,
   created_at     TIMESTAMPTZ DEFAULT now()
 );
 
@@ -157,3 +158,4 @@ ALTER TABLE public.issues           ADD COLUMN IF NOT EXISTS priority TEXT DEFAU
 ALTER TABLE public.issues           ADD COLUMN IF NOT EXISTS is_waiting_item BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.issues           ADD COLUMN IF NOT EXISTS waiting_target TEXT;
 ALTER TABLE public.issues           ALTER COLUMN status SET DEFAULT '진행중';
+ALTER TABLE public.work_logs        ADD COLUMN IF NOT EXISTS is_planned BOOLEAN NOT NULL DEFAULT FALSE;
