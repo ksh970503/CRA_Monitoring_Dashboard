@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import type { Study, WorkLog, Training, Issue, WaitingItem, StudyContact, StudyMilestone, DashboardSummary } from '../types';
-import { MOCK_STUDIES, MOCK_CONTACTS, MOCK_MILESTONES, MOCK_WORK_LOGS, MOCK_TRAININGS, MOCK_ISSUES, MOCK_WAITING } from '../lib/mockData';
+import type { Study, WorkLog, Training, Issue, WaitingItem, StudyContact, StudyMilestone, EmailTemplate, DashboardSummary } from '../types';
+import { MOCK_STUDIES, MOCK_CONTACTS, MOCK_MILESTONES, MOCK_WORK_LOGS, MOCK_TRAININGS, MOCK_ISSUES, MOCK_WAITING, MOCK_EMAIL_TEMPLATES } from '../lib/mockData';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { format, addDays } from 'date-fns';
 
@@ -12,6 +12,7 @@ interface DataContextType {
   trainings: Training[];
   issues: Issue[];
   waitingItems: WaitingItem[];
+  emailTemplates: EmailTemplate[];
   loading: boolean;
   isOnline: boolean;
   isDemoMode: boolean;
@@ -49,6 +50,11 @@ interface DataContextType {
   addWaitingItem: (item: Omit<WaitingItem, 'id' | 'created_at'>) => Promise<void>;
   toggleWaitingResolved: (id: string) => Promise<void>;
 
+  addEmailTemplate: (template: Omit<EmailTemplate, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
+  updateEmailTemplate: (id: string, updates: Partial<EmailTemplate>) => Promise<void>;
+  deleteEmailTemplate: (id: string) => Promise<void>;
+  togglePinEmailTemplate: (id: string) => Promise<void>;
+
   getDashboardSummary: () => DashboardSummary;
 }
 
@@ -62,6 +68,7 @@ const getStorageKeys = (prefix: string) => ({
   TRAININGS: `${prefix}_cra_monitoring_trainings`,
   ISSUES: `${prefix}_cra_monitoring_issues`,
   WAITING: `${prefix}_cra_monitoring_waiting`,
+  EMAIL_TEMPLATES: `${prefix}_cra_monitoring_email_templates`,
 });
 
 const isUUID = (str?: string | null) => {
@@ -86,6 +93,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
   const [trainings, setTrainings] = useState<Training[]>([]);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [waitingItems, setWaitingItems] = useState<WaitingItem[]>([]);
+  const [emailTemplates, setEmailTemplates] = useState<EmailTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -122,6 +130,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     setTrainings(MOCK_TRAININGS);
     setIssues(MOCK_ISSUES);
     setWaitingItems(MOCK_WAITING);
+    setEmailTemplates(MOCK_EMAIL_TEMPLATES);
 
     localStorage.setItem(keys.STUDIES, JSON.stringify(MOCK_STUDIES));
     localStorage.setItem(keys.CONTACTS, JSON.stringify(MOCK_CONTACTS));
@@ -130,6 +139,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     localStorage.setItem(keys.TRAININGS, JSON.stringify(MOCK_TRAININGS));
     localStorage.setItem(keys.ISSUES, JSON.stringify(MOCK_ISSUES));
     localStorage.setItem(keys.WAITING, JSON.stringify(MOCK_WAITING));
+    localStorage.setItem(keys.EMAIL_TEMPLATES, JSON.stringify(MOCK_EMAIL_TEMPLATES));
   }, []);
 
   // Reset/restore sample data manually
@@ -142,6 +152,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     localStorage.removeItem(keys.TRAININGS);
     localStorage.removeItem(keys.ISSUES);
     localStorage.removeItem(keys.WAITING);
+    localStorage.removeItem(keys.EMAIL_TEMPLATES);
     loadMockData(keys);
   }, [storagePrefix, loadMockData]);
 
@@ -417,19 +428,47 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         }
       }
 
+      // 6. Email Templates
+      for (const et of emailTemplates) {
+        if (isUUID(et.id)) {
+          const { error } = await supabase.from('email_templates').upsert({
+            id: et.id,
+            user_id: userId,
+            title: et.title,
+            category: et.category || '기타',
+            subject: et.subject || null,
+            body: et.body,
+            is_pinned: Boolean(et.is_pinned),
+            updated_at: new Date().toISOString(),
+          });
+          recordResult(error);
+        } else {
+          const { error } = await supabase.from('email_templates').insert([{
+            user_id: userId,
+            title: et.title,
+            category: et.category || '기타',
+            subject: et.subject || null,
+            body: et.body,
+            is_pinned: Boolean(et.is_pinned),
+          }]);
+          recordResult(error);
+        }
+      }
+
       isSyncingRef.current = false;
       setIsSyncing(false);
       
       if (failCount === 0) {
         // 성공 시 완전한 UUID 동기화를 위해 서버에서 최신 상태를 강제로 가져와 리셋합니다.
-        const [sRes, cRes, mRes, wRes, tRes, iRes, wtRes] = await Promise.all([
+        const [sRes, cRes, mRes, wRes, tRes, iRes, wtRes, etRes] = await Promise.all([
           supabase.from('studies').select('*').order('created_at', { ascending: false }),
           supabase.from('study_contacts').select('*'),
           supabase.from('study_milestones').select('*').order('sort_order'),
           supabase.from('work_logs').select('*, studies(name)').order('date', { ascending: false }),
           supabase.from('trainings').select('*').order('due_date'),
           supabase.from('issues').select('*, studies(name)').order('due_date'),
-          supabase.from('waiting_items').select('*, studies(name), issues(title)')
+          supabase.from('waiting_items').select('*, studies(name), issues(title)'),
+          supabase.from('email_templates').select('*').order('is_pinned', { ascending: false }).order('updated_at', { ascending: false })
         ]);
         const loadedWaiting = wtRes.data || [];
         if (sRes.data) setStudies(sRes.data);
@@ -439,6 +478,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         if (tRes.data) setTrainings(tRes.data);
         if (iRes.data) setIssues(hydrateIssuesWithWaiting(iRes.data, loadedWaiting));
         if (wtRes.data) setWaitingItems(loadedWaiting);
+        if (etRes.data) setEmailTemplates(etRes.data);
         markSynced();
       }
 
@@ -492,7 +532,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
 
       // Supabase 연결 + 로그인 유저: DB에서 로드
       try {
-        const [sRes, cRes, mRes, wRes, tRes, iRes, wtRes] = await Promise.all([
+        const [sRes, cRes, mRes, wRes, tRes, iRes, wtRes, etRes] = await Promise.all([
           supabase.from('studies').select('*').order('created_at', { ascending: false }),
           supabase.from('study_contacts').select('*'),
           supabase.from('study_milestones').select('*').order('sort_order'),
@@ -500,6 +540,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
           supabase.from('trainings').select('*').order('due_date'),
           supabase.from('issues').select('*, studies(name)').order('due_date'),
           supabase.from('waiting_items').select('*, studies(name), issues(title)'),
+          supabase.from('email_templates').select('*').order('is_pinned', { ascending: false }).order('updated_at', { ascending: false }),
         ]);
 
         if (sRes.error) throw sRes.error;
@@ -512,6 +553,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         setTrainings(tRes.data || []);
         setIssues(hydrateIssuesWithWaiting(iRes.data || [], loadedWaiting));
         setWaitingItems(loadedWaiting);
+        setEmailTemplates(etRes.data || []);
         markSynced();
 
       } catch (err) {
@@ -548,6 +590,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
           setTrainings([]);
           setIssues([]);
           setWaitingItems([]);
+          setEmailTemplates([]);
         }
         return;
       }
@@ -562,6 +605,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       setTrainings(getLocal(k.TRAININGS, emptyArr));
       setIssues(hydrateIssuesWithWaiting(loadedIssues, loadedWaiting));
       setWaitingItems(loadedWaiting);
+      setEmailTemplates(getLocal(k.EMAIL_TEMPLATES, isGuest ? MOCK_EMAIL_TEMPLATES : emptyArr));
     }
 
     loadData();
@@ -574,7 +618,8 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     workLogs.some(w => !isUUID(w.id)) ||
     trainings.some(t => !isUUID(t.id)) ||
     issues.some(i => !isUUID(i.id)) ||
-    waitingItems.some(wt => !isUUID(wt.id));
+    waitingItems.some(wt => !isUUID(wt.id)) ||
+    emailTemplates.some(et => !isUUID(et.id));
 
   const syncRef = useRef(syncAllToSupabase);
   const needsAutoSyncRef = useRef(false);
@@ -613,8 +658,9 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
       localStorage.setItem(keys.TRAININGS, JSON.stringify(trainings));
       localStorage.setItem(keys.ISSUES, JSON.stringify(issues));
       localStorage.setItem(keys.WAITING, JSON.stringify(waitingItems));
+      localStorage.setItem(keys.EMAIL_TEMPLATES, JSON.stringify(emailTemplates));
     }
-  }, [studies, contacts, milestones, workLogs, trainings, issues, waitingItems, loading, storagePrefix]);
+  }, [studies, contacts, milestones, workLogs, trainings, issues, waitingItems, emailTemplates, loading, storagePrefix]);
 
   useEffect(() => {
     if (isGuest || !isSupabaseConfigured || !userId) return;
@@ -1254,6 +1300,80 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
     }
   };
 
+  // Email Templates CRUD
+  const addEmailTemplate = async (templateData: Omit<EmailTemplate, 'id' | 'created_at' | 'updated_at'>) => {
+    const nowIso = new Date().toISOString();
+    const newTemplate: EmailTemplate = {
+      ...templateData,
+      id: createLocalId('et'),
+      category: templateData.category || '기타',
+      is_pinned: Boolean(templateData.is_pinned),
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    if (isSupabaseConfigured && !isGuest && userId) {
+      const { data, error } = await supabase.from('email_templates').insert([{
+        user_id: userId,
+        title: newTemplate.title,
+        category: newTemplate.category,
+        subject: newTemplate.subject || null,
+        body: newTemplate.body,
+        is_pinned: newTemplate.is_pinned,
+      }]).select().single();
+      handleSupabaseError(error, '메일 양식 추가');
+      if (data) newTemplate.id = data.id;
+    }
+
+    setEmailTemplates(prev => [newTemplate, ...prev]);
+  };
+
+  const updateEmailTemplate = async (id: string, updates: Partial<EmailTemplate>) => {
+    const nowIso = new Date().toISOString();
+    const patch: Partial<EmailTemplate> = { ...updates, updated_at: nowIso };
+
+    if (isSupabaseConfigured && !isGuest && userId) {
+      if (isUUID(id)) {
+        const dbPayload: Record<string, unknown> = { updated_at: nowIso };
+        if ('title' in updates) dbPayload.title = updates.title;
+        if ('category' in updates) dbPayload.category = updates.category || '기타';
+        if ('subject' in updates) dbPayload.subject = updates.subject || null;
+        if ('body' in updates) dbPayload.body = updates.body;
+        if ('is_pinned' in updates) dbPayload.is_pinned = Boolean(updates.is_pinned);
+        const { error } = await supabase.from('email_templates').update(dbPayload).eq('id', id);
+        handleSupabaseError(error, '메일 양식 수정');
+      } else {
+        const existing = emailTemplates.find(et => et.id === id);
+        const { data, error } = await supabase.from('email_templates').insert([{
+          user_id: userId,
+          title: updates.title ?? existing?.title ?? '새 메일 양식',
+          category: updates.category ?? existing?.category ?? '기타',
+          subject: ('subject' in updates ? updates.subject : existing?.subject) || null,
+          body: updates.body ?? existing?.body ?? '',
+          is_pinned: updates.is_pinned ?? existing?.is_pinned ?? false,
+        }]).select().single();
+        handleSupabaseError(error, '메일 양식 저장');
+        if (data) patch.id = data.id;
+      }
+    }
+
+    setEmailTemplates(prev => prev.map(et => et.id === id ? { ...et, ...patch } : et));
+  };
+
+  const deleteEmailTemplate = async (id: string) => {
+    if (isSupabaseConfigured && !isGuest && isUUID(id)) {
+      const { error } = await supabase.from('email_templates').delete().eq('id', id);
+      handleSupabaseError(error, '메일 양식 삭제');
+    }
+    setEmailTemplates(prev => prev.filter(et => et.id !== id));
+  };
+
+  const togglePinEmailTemplate = async (id: string) => {
+    const target = emailTemplates.find(et => et.id === id);
+    if (!target) return;
+    await updateEmailTemplate(id, { is_pinned: !target.is_pinned });
+  };
+
   const getDashboardSummary = (): DashboardSummary => {
     const todayStr = format(new Date(), 'yyyy-MM-dd');
     const in3DaysStr = format(addDays(new Date(), 3), 'yyyy-MM-dd');
@@ -1295,6 +1415,7 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         trainings,
         issues,
         waitingItems,
+        emailTemplates,
         loading,
         isOnline,
         isDemoMode: isGuest || !isSupabaseConfigured,
@@ -1323,6 +1444,10 @@ export const DataProvider: React.FC<DataProviderProps> = ({ children, userId, is
         deleteIssue,
         addWaitingItem,
         toggleWaitingResolved,
+        addEmailTemplate,
+        updateEmailTemplate,
+        deleteEmailTemplate,
+        togglePinEmailTemplate,
         getDashboardSummary,
       }}
     >

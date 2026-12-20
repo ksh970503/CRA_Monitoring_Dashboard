@@ -104,6 +104,19 @@ CREATE TABLE IF NOT EXISTS public.waiting_items (
   created_at   TIMESTAMPTZ DEFAULT now()
 );
 
+-- 8. email_templates: 자주 쓰는 메일 양식
+CREATE TABLE IF NOT EXISTS public.email_templates (
+  id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id    UUID REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  title      TEXT NOT NULL,
+  category   TEXT NOT NULL DEFAULT '기타', -- 모니터링 / IRB / Safety / 사이트 / 의뢰자 / 기타
+  subject    TEXT,
+  body       TEXT NOT NULL,
+  is_pinned  BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
 -- Row Level Security (RLS) Enable & Policies
 ALTER TABLE public.studies          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_contacts   ENABLE ROW LEVEL SECURITY;
@@ -112,6 +125,7 @@ ALTER TABLE public.work_logs        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.trainings        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.issues           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.waiting_items    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.email_templates  ENABLE ROW LEVEL SECURITY;
 
 -- User isolated RLS Policies (optimized with (select auth.uid()) and TO authenticated)
 CREATE POLICY "Users can manage own studies"          ON public.studies          FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
@@ -121,6 +135,7 @@ CREATE POLICY "Users can manage own work_logs"        ON public.work_logs       
 CREATE POLICY "Users can manage own trainings"        ON public.trainings        FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
 CREATE POLICY "Users can manage own issues"           ON public.issues           FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
 CREATE POLICY "Users can manage own waiting_items"    ON public.waiting_items    FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
+CREATE POLICY "Users can manage own email_templates"  ON public.email_templates  FOR ALL TO authenticated USING ((select auth.uid()) = user_id) WITH CHECK ((select auth.uid()) = user_id);
 
 -- Covering indexes on foreign keys
 CREATE INDEX IF NOT EXISTS idx_studies_user_id           ON public.studies (user_id);
@@ -137,6 +152,7 @@ CREATE INDEX IF NOT EXISTS idx_issues_source_log_id      ON public.issues (sourc
 CREATE INDEX IF NOT EXISTS idx_waiting_items_user_id     ON public.waiting_items (user_id);
 CREATE INDEX IF NOT EXISTS idx_waiting_items_study_id    ON public.waiting_items (study_id);
 CREATE INDEX IF NOT EXISTS idx_waiting_items_issue_id    ON public.waiting_items (issue_id);
+CREATE INDEX IF NOT EXISTS idx_email_templates_user_id   ON public.email_templates (user_id);
 
 -- Storage bucket setup for certificates
 INSERT INTO storage.buckets (id, name, public) 

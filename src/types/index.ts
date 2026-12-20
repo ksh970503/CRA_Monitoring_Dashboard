@@ -13,6 +13,15 @@ export type WorkType = 'CRA' | 'PL' | 'Client communication' | 'Meeting' | 'Admi
 export type TrainingStatus = '완료' | '예정' | '미수강';
 export type IssueStatus = '진행중' | '보류' | '해결';
 export type IssuePriority = 'High' | 'Medium' | 'Low';
+export const EMAIL_TEMPLATE_CATEGORIES = [
+  '모니터링',
+  'IRB',
+  'Safety',
+  '사이트',
+  '의뢰자',
+  '기타',
+] as const;
+export type EmailTemplateCategory = (typeof EMAIL_TEMPLATE_CATEGORIES)[number] | string;
 
 export interface Study {
   id: string;
@@ -111,6 +120,18 @@ export interface WaitingItem {
   created_at?: string;
   studies?: { name: string } | null;
   issues?: { title: string } | null;
+}
+
+export interface EmailTemplate {
+  id: string;
+  user_id?: string;
+  title: string;
+  category: EmailTemplateCategory;
+  subject?: string;
+  body: string;
+  is_pinned?: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface DashboardSummary {

@@ -13,7 +13,7 @@ export const BottomNav: React.FC = () => {
               key={item.path}
               to={item.path}
               className={({ isActive }) =>
-                `relative flex flex-col items-center gap-1 py-1 px-3 rounded-xl text-[11px] font-semibold transition-all duration-150 active:scale-90 ${
+                `relative flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl text-[10px] font-semibold transition-all duration-150 active:scale-90 ${
                   isActive
                     ? 'text-blue-400 bg-blue-500/10 font-bold scale-105'
                     : 'text-slate-400 hover:text-slate-200'
@@ -23,7 +23,7 @@ export const BottomNav: React.FC = () => {
               {({ isActive }) => (
                 <>
                   <Icon className={`w-5 h-5 transition-transform duration-200 ${isActive ? 'scale-110' : ''}`} />
-                  <span>{item.label.replace(' 대시보드', '').replace(' 관리', '')}</span>
+                  <span>{item.shortLabel}</span>
                   {isActive && (
                     <span className="absolute -top-1 w-1.5 h-1.5 rounded-full bg-blue-400 shadow-sm shadow-blue-400 animate-pulse" />
                   )}

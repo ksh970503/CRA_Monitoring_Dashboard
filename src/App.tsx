@@ -10,6 +10,7 @@ import { TrainingPage } from './pages/Training';
 import { StudiesPage } from './pages/Studies';
 import { StudyDetailPage } from './pages/StudyDetailPage';
 import { IssuesPage } from './pages/Issues';
+import { EmailTemplatesPage } from './pages/EmailTemplates';
 
 // Auth Guard component
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -55,6 +56,7 @@ const AppWithData: React.FC = () => {
                   <Route path="/studies" element={<StudiesPage />} />
                   <Route path="/studies/:id" element={<StudyDetailPage />} />
                   <Route path="/issues" element={<IssuesPage />} />
+                  <Route path="/templates" element={<EmailTemplatesPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
               </AppShell>

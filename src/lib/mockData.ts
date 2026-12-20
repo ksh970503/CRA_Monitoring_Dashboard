@@ -1,4 +1,4 @@
-import type { Study, WorkLog, Training, Issue, WaitingItem, StudyContact, StudyMilestone } from '../types';
+import type { Study, WorkLog, Training, Issue, WaitingItem, StudyContact, StudyMilestone, EmailTemplate } from '../types';
 import { format, addDays, subDays } from 'date-fns';
 
 const today = format(new Date(), 'yyyy-MM-dd');
@@ -192,5 +192,35 @@ export const MOCK_WAITING: WaitingItem[] = [
     created_date: yesterday,
     resolved: false,
     studies: { name: 'CARDIO-2025 (고혈압 2상)' },
+  },
+];
+
+export const MOCK_EMAIL_TEMPLATES: EmailTemplate[] = [
+  {
+    id: 'et-1',
+    title: '정기 모니터링 방문(IMV) 일정 안내',
+    category: '모니터링',
+    subject: '[{{과제명}}] {{기관명}} 정기 모니터링 방문(IMV) 일정 안내 ({{방문일}})',
+    body: `안녕하세요, {{담당자}} 선생님.\n\n[{{과제명}}] 담당 CRA입니다.\n아래 일정으로 정기 모니터링 방문(IMV)을 진행하고자 합니다.\n\n• 방문 일시: {{방문일}} {{방문시간}}\n• 주요 점검 항목: 동의서(ICF), 근거문서(SDV), ISF/TMF, IP 재고 확인\n• 요청 사항: 방문 전 eCRF 미입력 건 및 쿼리 확인 부탁드립니다.\n\n일정 조율이 필요하시면 언제든 회신 부탁드립니다.\n감사합니다.`,
+    is_pinned: true,
+    created_at: today,
+  },
+  {
+    id: 'et-2',
+    title: '모니터링 후속 조치(Follow-up) 요청',
+    category: '모니터링',
+    subject: '[{{과제명}}] {{기관명}} 모니터링 방문 Follow-up 사항 공유',
+    body: `안녕하세요, {{담당자}} 선생님.\n\n{{방문일}} 모니터링 방문 시 바쁘신 와중에도 협조해 주셔서 감사합니다.\n확인된 Follow-up 사항을 아래와 같이 정리하여 공유드립니다.\n\n1. {{후속조치1}}\n2. {{후속조치2}}\n\n• 회신 요청 기한: {{마감일}}\n\n확인 후 회신 부탁드립니다. 감사합니다.`,
+    is_pinned: true,
+    created_at: today,
+  },
+  {
+    id: 'et-3',
+    title: 'IRB 변경승인 통보서 회수 요청',
+    category: 'IRB',
+    subject: '[{{과제명}}] {{기관명}} IRB 변경승인 통보서 전달 요청',
+    body: `안녕하세요, {{담당자}} 선생님.\n\n[{{과제명}}] {{변경내용}} 건과 관련하여 IRB 심의 결과 및 승인 통보서 수령 여부 확인 부탁드립니다.\n승인 완료 시 통보서 PDF 파일 회신해 주시면 TMF 파일링 진행하겠습니다.\n\n감사합니다.`,
+    is_pinned: false,
+    created_at: today,
   },
 ];
